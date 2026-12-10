@@ -1,0 +1,71 @@
+{
+  "credit": {
+    "title": "How Does Income Relate to Life Expectancy?",
+    "author": "Gapminder Foundation · Hans Rosling",
+    "source_url": "https://www.gapminder.org/videos/how-does-income-relate-to-life-expectancy/",
+    "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Based on free material from GAPMINDER.ORG, CC-BY LICENSE."
+  },
+  "source": {
+    "filename": "source.mp4",
+    "sha256": "14a95943d2943290405baea59d3efdc98151d94f2e8362449be0a8d366be1692",
+    "duration": 108.1,
+    "download_url": "https://drive.usercontent.google.com/download?id=0B0HB08a-a9MbMEU0M0pyejFiaXM&export=download",
+    "data_vintage": "2015 vintage figures",
+    "data_credits": [
+      "World Bank GDP per capita PPP, constant 2011 international dollars, 14 January 2015",
+      "IHME 2014 life expectancy, 14 January 2015",
+      "United Nations World Population Prospects, 2012 Revision"
+    ]
+  },
+  "source_subtitles": {
+    "filename": "reference.srt",
+    "sha256": "0b18eaaecff644dd1d37c8512f5b51dc368f1a2f7afc376251a531fd12763346",
+    "origin": "Local SenseVoice transcription from the bundled original with native row timecodes. One obvious word correction.",
+    "native_transcript_sha256": "4be7c0112e0a2327eb7027213e2ab764322d5c832de9a818ef64c30a959ea58e"
+  },
+  "export": {
+    "filename": "short.mp4",
+    "sha256": "a9374a2b1d92b40a337c266da849073007b184743b1c339c2dbe06fef3a21601",
+    "captions_sha256": "17ee558d9aa0ee319ce4def920ef75c5877593fdba8b2acaca861365329493f1",
+    "render_origin": "CutTalk 0.9.6, Qwen selection and verified chart reframe. Container attribution added by stream copy.",
+    "render_sha256_before_credit_remux": "c4f03276dc7269d9a5d66a922e3619a24c12f82d4be99f41be36a2c3d21723d7",
+    "segments": [
+      {
+        "start": 39.1,
+        "end": 66.6,
+        "role": ""
+      }
+    ],
+    "stats": {
+      "duration": 27.48,
+      "cues": 15,
+      "layouts": {
+        "chart": 687
+      },
+      "facts": [],
+      "review": [
+        {
+          "start": 0,
+          "kind": "captions",
+          "risk": true,
+          "text": "疑似含原片内嵌字幕，请检查双字幕"
+        },
+        {
+          "start": 0.0,
+          "kind": "chart",
+          "risk": false,
+          "text": "检查手机上能否读清图表"
+        }
+      ],
+      "composition": [
+        {
+          "start": 0.0,
+          "end": 27.48,
+          "mode": "chart"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,31 @@
+1
+00:00:00,000 --> 00:00:14,500
+This shows income and lifespan in the world today, each bubble is a country, color shows region, the Americas, Europe.
+
+2
+00:00:14,500 --> 00:00:27,100
+Africa and Asia and size is population, the big ones are China and India, and this is income, GDP per capita.
+
+3
+00:00:27,100 --> 00:00:39,100
+From 500 all the way to $50,000 per person and year, and this is lifespan, life expectancy in years.
+
+4
+00:00:39,100 --> 00:00:51,200
+These countries have the lowest income and the shortest life, and from this corner down here, there are countries at all levels all the way up.
+
+5
+00:00:51,200 --> 00:01:06,600
+To this corner up here with the highest income and the longest life expectancy, there are no countries here on this high income, there is no country with life expectancy below 74.
+
+6
+00:01:06,600 --> 00:01:19,100
+And there is no country here on this low income, there is no country with life expectancy above 64.
+
+7
+00:01:19,100 --> 00:01:30,300
+But look at the big picture, most people live in middle income countries and on the same income level, there are huge differences in lifespan from 50.
+
+8
+00:01:30,300 --> 00:01:40,400
+All the way to 75 years, depending on how the money is distributed and how it's used.

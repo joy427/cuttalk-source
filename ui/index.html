@@ -1,0 +1,317 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>短剪 · 首页</title><link rel="stylesheet" href="/ui/style.css?v=video-explain1"><link rel="stylesheet" href="/ui/clips.css?v=desktop-flow1"><script defer src="/ui/studio.js?v=explain-space1"></script><script defer src="/ui/storyboard.js?v=0.9.0-copy1"></script><script defer src="/ui/direction.js?v=0.9.0-copy1"></script><script defer src="/ui/clips.js?v=explain-space1"></script><script defer src="/ui/video-explain.js?v=video-explain1"></script></head>
+<body><a class="skip" href="#main">跳到工作台</a><aside><div class="brand"><i aria-hidden="true"></i><div><b id="productName">短剪</b><small id="appVersion" hidden></small></div></div>
+<label class="side-label" for="projects">当前项目</label><select id="projects"></select><div class="side-actions"><button id="new">新建项目</button><button id="demo">打开示例</button></div>
+<nav aria-label="创作流程"><button data-tab="home">首页</button><button data-tab="clips">短片剪辑</button><button data-tab="exports">成片与字幕</button><button data-tab="exp">流量实验</button><details class="legacy"><summary>更多工作台</summary><button data-tab="source">参考与选段</button><button data-tab="direction">拍法设计</button><button data-tab="shots">实拍工作台</button></details></nav>
+</aside>
+<main id="main"><header><div><div class="crumb" id="crumb">工作台</div><h1 id="heading">首页</h1></div><div class="workspace-actions"><span class="status"><i></i> 本机工作区</span></div></header><div id="notice" hidden><span id="noticeText" role="status" aria-live="polite"></span></div>
+<dialog id="newProjectDialog" aria-labelledby="newProjectTitle">
+  <form id="newProjectForm"><h2 id="newProjectTitle">新建短片项目</h2><label for="newProjectName">项目名称</label><input id="newProjectName" maxlength="85" required autofocus>
+    <div class="actions"><button id="newProjectCancel" type="button">取消</button><button class="primary" type="submit">创建项目</button></div>
+  </form>
+</dialog>
+<section id="home" hidden aria-labelledby="homeTitle">
+  <div class="workspace-cover">
+    <div class="workspace-cover-copy">
+      <h2 id="homeTitle">从长视频到<span>竖屏短片</span></h2>
+      <div class="actions">
+        <button class="primary" id="homeContinue" data-goto="clips" type="button" hidden>继续剪辑</button>
+        <button class="primary" id="homeNew" type="button">新建项目</button>
+        <button id="homeDemo" type="button">打开示例</button>
+      </div>
+      <p id="homeProject" hidden></p>
+    </div>
+    <div class="workspace-cover-film" aria-hidden="true">
+      <div class="workspace-cover-frame workspace-cover-source"><span>16:9</span></div>
+      <div class="workspace-cover-frame workspace-cover-output"><span>9:16</span></div>
+    </div>
+  </div>
+</section>
+<section id="empty" hidden><article><h2>开始一个短片项目</h2><div class="actions"><button class="primary" id="emptyNew" type="button">新建项目</button><button id="emptyDemo" type="button">打开示例</button></div></article></section>
+<section id="clips" hidden>
+ <ol class="clip-workflow" aria-label="剪辑流程">
+   <li data-clip-step="import" aria-current="step">导入素材</li>
+   <li data-clip-step="generate">生成候选</li>
+   <li data-clip-step="review">预览与调整</li>
+   <li data-clip-step="export">导出</li>
+ </ol>
+ <article class="clip-import" id="clipImport">
+   <div class="clip-source-row">
+     <div><h2>原片素材</h2><p id="clipSource"></p></div>
+     <div class="clip-source-actions">
+       <button id="clipModelOpen" type="button" aria-haspopup="dialog">模型设置</button>
+       <a id="clipLosslessLast" class="button" download hidden>下载上次无损截取</a>
+       <button id="clipImportToggle" type="button" aria-expanded="false" aria-controls="clipImportOptions" hidden>更换素材</button>
+     </div>
+   </div>
+   <div id="clipSubtitleTools" class="clip-subtitle-tools" hidden>
+     <button id="clipTranslate" type="button" aria-describedby="clipTranslateModel">补齐原片译文</button>
+     <small id="clipTranslateModel"></small>
+     <label id="clipTranslateRemote" class="check" hidden><input id="clipTranslateConsent" type="checkbox">同意将本次待翻译的字幕文本发送给此服务。</label>
+   </div>
+   <p id="clipSourceCredit" class="clip-source-credit" hidden><span id="clipSourceAuthor"></span> <a id="clipSourceOriginal" target="_blank" rel="noopener noreferrer" hidden>原始视频 ↗</a> <a id="clipSourceLicense" target="_blank" rel="noopener noreferrer" hidden></a></p>
+   <div id="clipImportOptions">
+     <div class="clip-switch" aria-label="导入方式">
+       <button type="button" data-clip-import="local" aria-pressed="true" aria-controls="clipLocal">本地文件</button>
+       <button type="button" data-clip-import="link" aria-pressed="false" aria-controls="clipLink">YouTube 链接</button>
+     </div>
+     <form id="clipLocal"><label id="clipDrop" class="clip-drop"><span>选择视频或拖放到这里</span><input name="video" type="file" accept="video/*,.mkv,.mov,.mp4,.webm,.m4v,.avi,.ts,.mts,.m2ts" required></label>
+       <label>原片字幕（可选）<input name="subtitle" type="file" accept=".srt" aria-describedby="clipSubtitleImportHelp"></label>
+       <label>译文字幕（可选）<input name="subtitle_translation" type="file" accept=".srt" aria-describedby="clipSubtitleImportHelp"></label>
+       <button class="primary" type="submit">导入本地视频</button>
+       <small id="clipSubtitleImportHelp">使用 UTF-8 SRT。双语已合在同一份文件时，选为原片字幕即可。</small>
+     </form>
+     <form id="clipLink" hidden><label>YouTube 链接<input name="url" type="url" placeholder="https://www.youtube.com/watch?v=…" required></label><button class="primary">导入链接</button></form>
+   </div>
+ </article>
+ <p id="clipTask" class="clip-task" role="status" aria-live="polite" hidden></p>
+ <div id="clipWorkspace" hidden>
+   <article class="clip-options">
+     <div class="explain-entry">
+       <div class="clip-switch clip-tool-switch" role="group" aria-label="剪辑方式">
+         <button type="button" data-clip-tool="candidate" aria-pressed="true" aria-controls="clipCandidateOptions">短片候选</button>
+         <button type="button" data-clip-tool="field" aria-pressed="false" aria-controls="clipFieldOptions">实拍成片</button>
+       </div>
+       <button id="videoExplainOpen" type="button" aria-haspopup="dialog">图解与配乐</button>
+     </div>
+     <div id="clipCandidateOptions" class="clip-tool-options">
+     <div class="clip-generate">
+       <label class="clip-focus">短片主题（可选）<input id="clipFocus" maxlength="120" placeholder="留空时自动选题"></label>
+       <label class="clip-selection-mode">选段方式<select id="clipSelectionMode" aria-controls="clipModelSettings"><option value="rules">规则选段</option><option value="model">模型选段</option></select></label>
+       <button id="clipFind" class="primary" type="button">生成候选</button>
+     </div>
+     <details class="clip-options-details"><summary>选段设置</summary>
+       <div class="clip-generate-settings">
+         <label>候选数<input id="clipCount" type="number" value="5" min="3" max="10"></label>
+         <label>时长上限（秒）<input id="clipMax" type="number" value="120" min="20" max="180"></label>
+         <label id="clipAiOption" class="check"><input id="clipAi" type="checkbox" aria-describedby="clipAiUnavailable">本地模型复核规则候选</label>
+         <small id="clipAiUnavailable" hidden>本地复核需配置模型。</small>
+         <button id="clipAuto" type="button">生成并导出前三条</button>
+       </div>
+     </details>
+     <div id="clipModelSettings" class="clip-model-settings" hidden>
+       <p id="clipModelSelection">请在「模型设置」中选择服务。</p>
+       <label id="clipModelRemote" class="check" hidden><input id="clipModelConsent" type="checkbox">同意将本次选段的带时间戳逐字稿和主题发送给此服务。</label>
+     </div>
+     </div>
+     <form id="clipFieldOptions" class="clip-generate clip-field-options" hidden>
+       <label>场景<select id="clipFieldPreset"><option value="property">房源带看</option><option value="general">日常讲解</option></select></label>
+       <label>时长上限（秒）<input id="clipFieldMaximum" type="number" min="30" max="120" step="1" value="60" required></label>
+       <label class="clip-focus">重点（可选）<input id="clipFieldFocus" maxlength="120" placeholder="如采光、动线或费用"></label>
+       <button id="clipFieldGenerate" class="primary" type="submit">生成成片方案</button>
+     </form>
+     <small id="clipMethod"></small>
+   </article>
+   <div class="clip-workbench">
+    <article class="clip-list">
+      <div class="clip-panel-title"><h2>候选片段</h2><output id="clipCandidateCount" aria-label="候选数量">0</output></div>
+      <div id="clipItems"></div>
+      <div class="clip-list-actions"><button id="clipNew" type="button">手动选段</button><button id="clipBatch" type="button" disabled>批量导出</button></div>
+    </article>
+    <article class="clip-editing">
+     <div class="clip-monitors">
+       <div class="monitor-source">
+         <div class="monitor-label"><h3>原片</h3><output id="clipSourceTime" aria-label="原片播放位置">0:00</output></div>
+         <div class="monitor-frame">
+           <video id="clipOriginal" controls playsinline preload="metadata"></video>
+           <div id="clipSourceCaptions" class="clip-source-captions" aria-label="双语字幕预览" hidden><span id="clipSourceSpeech"></span><span id="clipSourceTranslation"></span></div>
+         </div>
+         <div class="actions"><button id="clipPlay" type="button">预览当前段</button><button id="clipPlayAll" type="button">预览所选候选</button></div>
+         <p id="clipRange" class="clip-range" hidden></p>
+       </div>
+       <div class="monitor-program"><div class="monitor-label"><h3>竖屏成片</h3><span>9:16</span></div><div id="clipProgram" class="monitor-frame"><video id="clipOutput" controls playsinline preload="metadata" hidden></video><small id="clipEmptyPreview">导出后可预览</small></div></div>
+     </div>
+     <details id="compositionReport" hidden><summary>查看各段构图</summary><div id="compositionSteps" class="actions"></div></details>
+     <details id="clipOutputReview" hidden><summary>成片复核</summary><div id="clipReviewSteps" class="actions"></div></details>
+     <div id="clipEditor" hidden>
+       <div class="clip-editor-header">
+         <div><h2 id="clipActiveTitle"></h2><small id="clipPlanMeta"></small></div>
+         <div class="actions"><button id="clipSave" type="button">保存剪辑</button><button id="clipRender" class="primary" type="button">导出 MP4</button><button id="clipPlayOutput" type="button" hidden>播放成片</button><a id="clipDownload" class="button" hidden>下载 MP4</a><button id="clipReveal" type="button" hidden>打开文件夹</button><a id="clipDownloadSrt" class="button" download="captions.srt" hidden>下载 SRT</a><span id="clipDownloadLanguages" class="clip-download-languages"></span><a id="clipDownloadTimeline" class="button" download="timeline.json" hidden>下载剪辑清单</a></div>
+       </div>
+       <div id="clipExportProgress" class="clip-export-progress" hidden>
+         <div class="clip-export-progress-title"><span id="clipExportStage" role="status" aria-live="polite"></span><output id="clipExportPercent" aria-hidden="true"></output></div>
+         <div id="clipExportMeter" class="clip-export-meter" role="progressbar" aria-label="导出进度" aria-valuemin="0" aria-valuemax="100"><span id="clipExportFill"></span></div>
+       </div>
+       <section id="clipFieldPlan" class="clip-field-plan" aria-labelledby="clipFieldPlanTitle" hidden>
+         <h3 id="clipFieldPlanTitle">实拍成片方案</h3>
+         <p id="clipFieldPlanMeta"></p>
+         <ul id="clipFieldChapters" aria-label="章节"></ul>
+         <ul id="clipFieldWarnings" aria-label="待复核" hidden></ul>
+       </section>
+       <details id="clipEvidence" hidden><summary>查看原片依据</summary><ul id="clipEvidenceItems"></ul></details>
+       <div class="clip-switch clip-editor-tabs" role="tablist" aria-label="剪辑工具">
+         <button id="clipTabTimeline" type="button" role="tab" aria-selected="true" data-clip-panel="clipTimelinePanel" aria-controls="clipTimelinePanel">时间线</button>
+         <button id="clipTabTranscript" type="button" role="tab" aria-selected="false" tabindex="-1" data-clip-panel="clipTranscriptPanel" aria-controls="clipTranscriptPanel">字幕</button>
+         <button id="clipTabAppearance" type="button" role="tab" aria-selected="false" tabindex="-1" data-clip-panel="clipAppearancePanel" aria-controls="clipAppearancePanel">构图与标题</button>
+       </div>
+       <section id="clipTimelinePanel" role="tabpanel" aria-labelledby="clipTabTimeline">
+         <div id="clipSegmentMap" class="clip-segment-map" aria-label="片段顺序"></div>
+         <div id="clipSegments"></div>
+         <div class="actions"><button id="clipAdd" type="button">添加片段</button><button id="clipUndo" type="button" disabled>撤销调整</button><button id="clipCheckSeams" type="button">检查接缝</button><button id="clipLossless" type="button" aria-haspopup="dialog">无损截取</button></div>
+         <div id="clipSeamList" aria-live="polite" hidden></div>
+       </section>
+       <section id="clipTranscriptPanel" role="tabpanel" aria-labelledby="clipTabTranscript" hidden>
+         <div id="clipSubtitleOptions" class="clip-subtitle-options" hidden>
+           <label>导出字幕语言<select id="clipSubtitleMode" aria-describedby="clipSubtitleCoverage"><option value="auto">自动（有译文时用双语）</option><option value="bilingual">中英双语</option><option value="source">仅原文</option></select></label>
+           <div class="clip-subtitle-actions"><button id="clipTranslateCurrent" type="button" aria-describedby="clipSubtitleCoverage clipTranslateCurrentModel">为这条短片补齐译文</button><button id="clipSubtitleReviewOpen" type="button" aria-expanded="false" aria-controls="clipSubtitleReview">校对译文</button></div>
+           <small id="clipSubtitleCoverage" role="status" aria-live="polite"></small>
+           <div class="clip-subtitle-provider"><small id="clipTranslateCurrentModel"></small><button id="clipSubtitleModelSetup" type="button" aria-haspopup="dialog" hidden>模型设置</button></div>
+           <label id="clipTranslateCurrentRemote" class="check" hidden><input id="clipTranslateCurrentConsent" type="checkbox">同意将这条短片内缺译的字幕文本发送给此服务。</label>
+         </div>
+         <section id="clipSubtitleReview" class="clip-subtitle-review" aria-label="校对译文" hidden>
+           <p id="clipSubtitleReviewState" role="status" aria-live="polite" hidden></p>
+           <form id="clipSubtitleReviewForm" hidden>
+             <label>选择字幕<select id="clipSubtitleReviewCue"></select></label>
+             <div class="clip-subtitle-pair">
+               <div><div class="clip-subtitle-original-label">原文 <small id="clipSubtitleReviewTime"></small></div><p id="clipSubtitleReviewText"></p></div>
+               <label>译文<textarea id="clipSubtitleReviewValue" rows="3" maxlength="1200" required></textarea></label>
+             </div>
+             <div class="clip-subtitle-actions"><button id="clipSubtitleReviewListen" type="button">试听原片</button><button class="primary" id="clipSubtitleReviewSave" type="submit">保存译文</button></div>
+           </form>
+         </section>
+         <div class="actions"><label>点击字幕时<select id="clipPick"><option value="preview">定位播放</option><option value="start">设为当前片段起点</option><option value="end">设为当前片段终点</option></select></label><button id="clipTranscriptSync" type="button">定位当前字幕</button></div>
+         <div id="clipTranscript" aria-label="原片字幕"></div>
+         <label id="clipEditLine" hidden>校对原文字幕<input id="clipLine" maxlength="120"></label>
+       </section>
+       <section id="clipAppearancePanel" role="tabpanel" aria-labelledby="clipTabAppearance" hidden>
+         <label>短片标题<input id="clipTitle" maxlength="90"></label>
+         <label>开场文字<input id="clipHook" maxlength="70" placeholder="选填 · 显示在开头 2.7 秒"></label>
+         <div class="trio">
+           <label>构图<select id="clipLayout"><option value="auto">自动取景</option><option value="track">单人跟拍</option><option value="general">保留全画幅</option><option value="property">房间全景</option><option value="chart">完整图表</option><option value="action">放大动作区域</option><option value="split">双人上下分屏</option><option value="screen">完整内容与讲解者</option></select></label>
+           <label>字幕样式<select id="clipCaption"><option value="highlight">逐词高亮</option><option value="classic">白字描边</option><option value="off">关闭</option></select></label>
+           <label>开场标题位置<select id="clipPlacement"><option value="auto">自动避开主体与字幕</option><option value="upper">优先画面上方</option><option value="lower">优先画面下方</option></select></label>
+         </div>
+         <details id="clipFactsPanel"><summary>图表重点卡</summary><p>按原片时间标注。保留横向画面时显示。</p><div id="clipFacts"></div><button id="clipAddFact" type="button">添加重点卡</button></details>
+       </section>
+     </div>
+    </article>
+   </div>
+ </div>
+</section>
+<dialog id="videoExplainDialog" aria-labelledby="videoExplainTitle" aria-describedby="videoExplainHelp">
+  <div class="explain-header">
+    <div>
+      <h2 id="videoExplainTitle" tabindex="-1">图解与配乐</h2>
+      <p id="videoExplainHelp">竖屏导出时，图解只用已有留白。留白不足会跳过，保留原构图。</p>
+    </div>
+    <button id="videoExplainClose" type="button">关闭</button>
+  </div>
+  <div class="explain-toolbar">
+    <button id="videoExplainSuggest" type="button">从字幕生成建议</button>
+    <button id="videoExplainAdd" type="button">手动添加图解</button>
+    <label class="explain-music">配乐<select id="videoExplainMusic">
+      <option value="none">无配乐</option>
+      <option value="calm">舒缓</option>
+      <option value="pulse">节奏</option>
+    </select></label>
+  </div>
+  <p id="videoExplainStatus" class="explain-status" role="status" aria-live="polite"></p>
+  <div class="explain-columns">
+    <section aria-labelledby="videoExplainCardsTitle">
+      <div class="explain-section-title"><h3 id="videoExplainCardsTitle">已选图解</h3><span id="videoExplainCount"></span></div>
+      <div id="videoExplainCards"></div>
+    </section>
+    <section aria-labelledby="videoExplainSuggestionsTitle">
+      <h3 id="videoExplainSuggestionsTitle">图解建议</h3>
+      <div id="videoExplainSuggestions"></div>
+      <details id="videoExplainPreview" class="explain-preview">
+        <summary>查看原片</summary>
+        <video id="videoExplainPlayer" controls playsinline preload="metadata" aria-label="图解来源原片"></video>
+      </details>
+    </section>
+  </div>
+  <div class="actions explain-footer">
+    <button id="videoExplainRetry" type="button" hidden>重新读取</button>
+    <button id="videoExplainSave" class="primary" type="button" disabled>保存图解和配乐</button>
+  </div>
+</dialog>
+<dialog id="clipModelDialog" aria-labelledby="clipModelTitle">
+  <div class="clip-model-header"><h2 id="clipModelTitle">模型设置</h2><button id="clipModelClose" type="button" aria-label="关闭模型设置">关闭</button></div>
+  <p>选择用来生成候选的模型。API 密钥由本机短剪服务保存。</p>
+  <form id="clipModelForm" novalidate>
+    <label>模型服务<select id="clipModelProvider"><option value="">选择模型服务</option></select></label>
+    <p id="clipModelLocalNote" hidden></p>
+    <div id="clipModelCompatible" class="clip-model-service" hidden>
+      <label class="clip-model-address">服务地址<input id="clipModelURL" type="url" maxlength="500" autocomplete="off" spellcheck="false"></label>
+      <label>模型名称<input id="clipModelName" maxlength="200" autocomplete="off" spellcheck="false"></label>
+      <label>API 密钥 <span id="clipModelSaved" hidden>已保存</span><input id="clipModelKey" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false"></label>
+      <a id="clipModelConsole" target="_blank" rel="noopener noreferrer" hidden>打开服务商控制台 ↗</a>
+    </div>
+    <p id="clipModelStatus" role="status" aria-live="polite"></p>
+    <div class="actions clip-model-actions">
+      <button id="clipModelForget" type="button" hidden>删除已保存配置</button>
+      <button id="clipModelTest" type="button" hidden>测试连接</button>
+      <button id="clipModelSave" class="primary" type="submit" disabled>保存配置</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="clipLosslessDialog" aria-labelledby="clipLosslessTitle" aria-describedby="clipLosslessHelp">
+  <h2 id="clipLosslessTitle">无损截取当前段</h2>
+  <p id="clipLosslessHelp">保留原画幅并直接复制支持的轨道。起点可能提前到关键帧，终点按实际可截取帧确定。竖屏构图和新字幕可通过「导出 MP4」生成。</p>
+  <dl class="clip-lossless-facts">
+    <div><dt>所选原片范围</dt><dd id="clipLosslessRequested"></dd></div>
+    <div id="clipLosslessRangeRow" hidden><dt id="clipLosslessRangeLabel">关键帧对齐范围</dt><dd id="clipLosslessActual"></dd></div>
+    <div id="clipLosslessFileRow" hidden><dt>输出文件</dt><dd id="clipLosslessFile"></dd></div>
+    <div id="clipLosslessTracksRow" hidden><dt>保留轨道</dt><dd id="clipLosslessTracks"></dd></div>
+  </dl>
+  <p id="clipLosslessState" class="clip-lossless-state" role="status" aria-live="polite"></p>
+  <div id="clipLosslessHistory" class="clip-lossless-history" hidden>
+    <p><strong>上次无损截取</strong> <span id="clipLosslessHistoryRange"></span></p>
+    <a id="clipLosslessPrevious" class="button" download>下载上次截取</a>
+    <button id="clipLosslessPreviousReveal" type="button" hidden>打开文件夹</button>
+  </div>
+  <div class="actions">
+    <button id="clipLosslessClose" type="button" autofocus>关闭</button>
+    <button id="clipLosslessConfirm" class="primary" type="button" hidden>确认无损导出</button>
+    <a id="clipLosslessDownload" class="button primary" download hidden>下载无损片段</a>
+    <button id="clipLosslessReveal" type="button" hidden>打开文件夹</button>
+  </div>
+</dialog>
+<section id="direction" hidden>
+  <article><div class="story-title"><h2>先猜再揭晓</h2><button id="directionSample">填入示例</button></div>
+    <label>让观众猜的问题<input id="dirQuestion" maxlength="120" placeholder="哪边的光让木纹更容易看清？"></label>
+    <div class="pair"><label>条件 A<input id="dirA" maxlength="60" placeholder="正面光"></label><label>条件 B<input id="dirB" maxlength="60" placeholder="侧面光"></label></div>
+    <label>可拍素材<input id="dirResources" maxlength="240" placeholder="道具、场地、人物或自己的素材"></label>
+    <label>观察细节（可选）<input id="dirFocus" maxlength="60" placeholder="例如：木结旁边的两条暗线"></label>
+    <label>实拍观察（可选）<input id="dirObservation" maxlength="160" placeholder="留空时，结尾邀请观众复看。"></label>
+    <label>参考手法（可选）<input id="dirMethod" maxlength="160" placeholder="例如：揭晓之前，给观众留一拍"></label>
+    <label id="dirMethodRow" hidden>应用到哪一镜<select id="dirMethodAt"><option value="0">开场</option><option value="1">观察细节</option><option value="2" selected>揭晓或改变条件</option><option value="3">结尾复看</option></select></label>
+    <div id="dirRefRow" hidden><span id="dirRefText"></span> <button id="dirDetach">移除参考</button></div>
+    <div class="actions"><label>拍摄方式<select id="dirStyle"><option value="blind">双画面盲选</option><option value="follow">第一人称连续观察</option></select></label>
+    <label>片长（秒）<input id="dirSeconds" type="number" min="10" max="90" value="24"></label>
+    <button class="primary" id="dirGenerate">生成分镜</button><button id="dirWrite">改写前两镜</button></div>
+  </article>
+  <article id="dirResult" hidden><div class="story-title"><h2 id="dirTitle"></h2><button id="dirAdjust">调整拍摄条件</button></div><small id="dirCredit"></small>
+    <div class="dir-board"><div class="dir-screen"><canvas id="dirCanvas" width="360" height="640" role="img" aria-label="竖屏构图示意"></canvas>
+      <div class="dir-transport"><button id="dirPlay">播放预演</button><output id="dirTime"></output></div>
+      <input type="range" id="dirScrub" step=".1" min="0" value="0" aria-label="分镜预演进度"></div>
+      <div><div id="dirChapters" aria-label="选择镜头"></div><div id="dirDetail" aria-live="polite"></div></div>
+    </div><p id="dirChanged" hidden>拍摄条件已改。重新生成分镜以更新预演和稿件。</p><div class="actions"><button class="primary" id="dirAdopt">建立实拍项目</button><a id="dirExport" class="button" download>下载编剧稿 .fountain</a></div>
+  </article>
+</section>
+<section id="source" hidden><div class="grid"><article><h2>参考原片</h2><video id="refPlayer" controls preload="metadata" hidden></video><p id="sourceInfo"></p><form id="ingest"><label>本地视频<input type="file" name="video" accept="video/*,.mkv" required></label><label>已有字幕（可选，UTF-8 SRT）<input type="file" name="subtitle" accept=".srt"></label><label class="check"><input type="checkbox" id="includeFrames" checked>同时分析画面</label><button class="primary" id="ingestBtn">导入并分析</button></form></article><article><h2>选取片段</h2><div id="candidates"></div><div id="reading" aria-live="polite"></div><div class="pair"><label>起点（秒）<input id="start" type="number" min="0" step=".01" value="0"></label><label>终点（秒）<input id="end" type="number" min=".2" step=".01"></label></div><label>取景<select id="refFrame"><option value="track">人物跟拍 9:16 · 自动构图与字幕</option><option value="fit">竖屏 9:16 · 保留全画面</option><option value="crop">竖屏 9:16 · 居中裁切</option><option value="wide">横屏 16:9 · 保留全画面</option></select></label><details id="trackSubPanel"><summary>跟拍字幕校对（可选）</summary><label>选段字幕（UTF-8 SRT，从 0 秒起）<input id="trackSubFile" type="file" accept=".srt"></label><small>留空时，使用原片字幕或本机转写。</small></details><div class="actions"><button id="full">选取全片</button><button id="audition">预览选段</button><button id="cut">导出这段原片</button></div><small>仅剪辑你有权使用的素材。</small><button class="text" data-goto="shots">写拍摄卡 →</button></article></div>
+<button class="text" id="dirUseRange">用选段做分镜 →</button>
+<article id="storyboard" hidden><div class="story-title"><h2>画面索引</h2><button id="indexFrames">分析原片</button></div><p id="coverage"></p>
+<form id="visualSearch" hidden><label for="storyQuery">用中文找画面</label><div class="story-input"><input id="storyQuery" placeholder="例如：手拿着工具" maxlength="160" required><button class="primary">查找画面</button></div></form>
+<p id="matchInfo" aria-live="polite"></p><div id="searchMatches" class="frame-strip"></div>
+<div id="frameGroups" hidden><h3>画面变化片段</h3><div id="changeFrames" class="frame-strip"></div><details><summary>全部关键帧</summary><div id="timedFrames" class="frame-strip"></div></details></div>
+<div id="frameCompare"></div><video id="visualPlayer" controls playsinline preload="none" hidden></video><p id="visualSelection" aria-live="polite"></p><button id="visualUse" hidden>用选中画面写拍摄卡 →</button></article></section>
+<section id="shots" hidden><article><h2>拍摄计划</h2><div class="grid compact"><label>参考结构<textarea id="idea" placeholder="例如：先给观众看结果，再解释它为什么发生"></textarea></label><label>可拍素材<textarea id="resources" placeholder="人物、道具、场地和想验证的问题"></textarea></label></div><div class="inline"><label>目标时长（秒）<input id="target" type="number" min="10" max="90" value="24"></label><button id="ai" class="primary">用本地模型写拍摄卡</button><button id="quick">四镜草案</button></div></article><div id="cards"></div><article id="assemble"><h2>合成实拍粗剪</h2><div class="inline"><label>取景<select id="ownFrame"><option value="fit">竖屏 9:16 · 保留全画面</option><option value="crop">竖屏 9:16 · 居中裁切</option><option value="wide">横屏 16:9 · 保留全画面</option></select></label><button id="save">保存拍摄卡</button><button class="primary" id="render">合成原创版 MP4</button><button id="control">合成对照版（交换前两镜）</button></div><small>对照版只交换前两镜。请试听两版口播。</small></article></section>
+<section id="exports" hidden>
+  <div class="export-workbench">
+    <article class="export-list">
+      <div class="clip-panel-title"><h2>成片版本</h2></div>
+      <div id="versions"></div>
+    </article>
+    <article class="export-preview">
+      <div class="clip-panel-title"><h2>成片预览</h2><span id="exportFormat"></span></div>
+      <div class="export-player">
+        <video id="outPlayer" class="out" controls playsinline preload="metadata" hidden></video>
+        <p id="exportEmptyPreview">导出后可预览</p>
+      </div>
+      <div class="export-tools">
+        <p id="renderTiming"></p><div class="actions" id="downloads"></div>
+      </div>
+    </article>
+  </div>
+</section>
+<section id="exp" hidden><article><h2>实验设计</h2><label>待验证假设<textarea id="hyp" placeholder="例如：前两秒先展示结果，观众会停留更久。"></textarea></label><label>主指标<select id="primaryMetric"><option value="average_seconds">平均观看秒数</option><option value="engaged">有效观看次数</option><option value="views">累计播放量</option></select></label><label>灵感来源链接（可选）<input id="origin" type="url" placeholder="https://…"></label><div class="grid compact"><label>A · 借鉴结构的原创片<input id="armA" placeholder="自己的 YouTube 链接或视频 ID"></label><label>B · 常规拍法的对照片<input id="armB" placeholder="同一 YouTube 频道的另一条视频"></label></div><button id="saveExp">保存实验设计</button></article><article><h2>记录数据</h2><p>从公开发布时起计。两版的题材、时长和时段尽量一致，交替发布。</p><div class="inline"><label>视频<select id="arm"><option value="A">A · 借鉴结构</option><option value="B">B · 常规拍法</option></select></label><label>公开片龄<select id="window"><option>24</option><option>72</option><option>168</option></select></label></div><details><summary>手动录入平台数据</summary><div class="trio"><label>累计播放量<input id="views" type="number" min="0"></label><label>有效观看（选填）<input id="engaged" type="number" min="0"></label><label>平均观看秒数（选填）<input id="average" type="number" min="0" step=".1"></label></div><label class="check"><input id="checked" type="checkbox">已核对视频、时间段和数据。</label><button id="manual">保存记录</button></details><label>对照表指标<select id="compareMetric"><option value="average_seconds">平均观看秒数</option><option value="engaged">有效观看次数</option><option value="views">累计播放量</option></select></label><div class="tablewrap"><table><thead><tr><th>片龄</th><th id="aCol">A</th><th id="bCol">B</th><th id="changeCol">A 相对 B</th></tr></thead><tbody id="table"></tbody></table></div><div id="sampleNotes"></div><small>记录当时的累计值。24、72、168 小时分别允许偏差 ±2、±4、±8 小时。</small></article></section></main></body></html>

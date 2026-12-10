@@ -1,0 +1,59 @@
+1
+00:00:00,360 --> 00:00:01,980
+These countries have the
+
+2
+00:00:01,980 --> 00:00:03,240
+lowest income and the
+
+3
+00:00:03,240 --> 00:00:04,260
+shortest life,
+
+4
+00:00:04,260 --> 00:00:06,360
+and from this corner down
+
+5
+00:00:06,360 --> 00:00:06,980
+here,
+
+6
+00:00:07,020 --> 00:00:08,760
+there are countries at all
+
+7
+00:00:08,760 --> 00:00:11,280
+levels all the way
+
+8
+00:00:11,280 --> 00:00:11,880
+up.
+
+9
+00:00:12,160 --> 00:00:14,740
+To this corner up here with
+
+10
+00:00:14,740 --> 00:00:16,660
+the highest income and the
+
+11
+00:00:16,660 --> 00:00:18,600
+longest life expectancy,
+
+12
+00:00:18,700 --> 00:00:21,520
+there are no countries here
+
+13
+00:00:21,520 --> 00:00:22,960
+on this high income,
+
+14
+00:00:22,960 --> 00:00:24,700
+there is no country with life
+
+15
+00:00:24,700 --> 00:00:27,400
+expectancy below 74.
