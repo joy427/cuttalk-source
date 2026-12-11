@@ -17,7 +17,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parent
 SCRIPT = Path(__file__).resolve()
-DEFAULT_MODEL = Path(os.environ.get("SHOTBENCH_MODELS") or ROOT / "models") / "writer" / "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+DEFAULT_MODEL = ROOT / "models" / "writer" / "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -119,6 +119,10 @@ def _remote_call(session, config, messages, schema, max_tokens):
             break
         if response.status_code in (401, 403):
             raise ValueError("模型服务拒绝访问，请检查 API 密钥和模型权限。")
+        if response.status_code == 402:
+            if provider == "deepseek":
+                raise ValueError("DeepSeek API 账户余额不足（HTTP 402）。请到 DeepSeek 开放平台检查此密钥所属账号的余额，再重新测试。")
+            raise ValueError("模型服务要求付费（HTTP 402）。请在服务商平台检查此账号的余额和计费状态。")
         if response.status_code == 429:
             raise ValueError("模型服务已限流或额度不足，请稍后重试。")
         if response.status_code != 200:

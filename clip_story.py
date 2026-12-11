@@ -15,7 +15,8 @@ CHANGE = re.compile(rf"(?:从|由)\s*({NUMBER})\s*[%％][^。！？]{{0,12}}?(?:
 MECHANISM = re.compile(r"因为|所以|导致|决定|越.{1,14}越|一旦|进一步|意味着|结果|because|therefore|caus", re.I)
 ENDING = re.compile(r"这就是|所以|陷入|只要|形成|结果|循环|归根结底|这意味着|最终|conclusion|therefore", re.I)
 EXCLUDED = re.compile(r"欢迎订阅|关注我|本期赞助|优惠码|下期再|下期继续|watch part two", re.I)
-REFERENCE = re.compile(r"^(?:同时|而且|但是|不过|但[他她它]|直接引发|除此之外|接下来|因为|所以我|他[就还又说]|她[就还又说]|这[些个就也]|那[它他她]|那段|那时候)")
+REFERENCE = re.compile(r"^(?:同时|而且|但是|不过|但[你我他她它]|直接引发|除此之外|接下来|因为|所以我|他[就还又说]|她[就还又说]|"
+                       r"这[些个就也]|这样一来|这么一来|那[它他她]|那段|那时候|(?:嗨|唉|哎)?刚才这个)")
 YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2}|\d{2})(?=\s*年(?:的?时候|，|。|上台|期间|的|初|底))")
 PIVOT = re.compile(r"后面再说|接下来[我咱]|[再回]看回刚才|先来说|逐个看|挨个看|长这样[。！]?$|你作为.{1,16}[。！]?$")
 BOND_MECHANISM = re.compile(r"(?:利率|收益率).{0,80}(?:借债|融资)成本")
@@ -182,6 +183,10 @@ def assemble(rows, duration, maximum, focus_text):
             for ending in endings[:36]:
                 if explanation["i"]<=ending["j"] and ending["i"]<=explanation["j"]:
                     continue
+                # A generic candidate needs a conclusion that follows its opening and evidence.
+                # The finance-specific route also checks the same cost mechanism in both source blocks.
+                if not bond and not at < explanation["i"] <= explanation["j"] < ending["i"]:
+                    continue
                 length=base+explanation["duration"]+ending["duration"]+.5
                 if not min(35,maximum*.72)<=length<=maximum:
                     continue
@@ -222,8 +227,11 @@ def assemble(rows, duration, maximum, focus_text):
 
 def recommend(rows,duration,count,maximum,report,use_model,focus):
     report("从原片寻找开场、案例、解释和收束")
-    lines=speech(rows)
     topic=vocab(FOCUS_FILLERS.sub(" ",focus))
+    cue_rows=clip_selection.sparse_cues(rows)
+    if cue_rows:
+        return clip_selection.sparse_recommend(cue_rows,duration,count,maximum,topic,vocab)
+    lines=speech(rows)
     if topic and not any(vocab(line["text"])&topic for line in lines):
         return [], "逐字稿里找不到这个主题，可换关键词或手动选段"
     editorial=clip_editorial.derive(lines,rows,duration,maximum,timed)

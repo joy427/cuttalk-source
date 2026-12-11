@@ -4,7 +4,7 @@
 
 [下载 Windows 版](https://cuttalk.cn/download/) · [看成片演示](https://cuttalk.cn/#demo) · [提交问题](https://github.com/joy427/cuttalk-source/issues)
 
-这里是 **v0.9.11 社区源码**，适合想试运行、看实现或一起改进剪辑体验的人。
+这里是 **v0.9.18 社区源码**，适合试运行、查看实现或一起改进剪辑体验。
 
 ## 从源码运行
 
@@ -21,11 +21,18 @@ py -3.13 -m venv .venv
 
 第一次可以载入自带样片，或者导入你有权使用的视频和同轴 UTF-8 SRT。已有 SRT 时可以立即试选段和导出。自动转录需要将 [SenseVoiceSmall INT8 模型](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)的 `model.int8.onnx`、`tokens.txt` 放入 `models/sensevoice-small-int8/`。
 
+导入你有权使用的公开 YouTube 视频还需要本机可以连接 YouTube。安装 [Node.js 22 或更新版本](https://nodejs.org/en/download)并加入 PATH，依赖表已包含 yt-dlp 及其配套 EJS 组件。如果视频需要登录或无法联网，可导入自己持有的视频文件。
+
+多语种识别和离线翻译使用可选本地字幕模型及相应的运行库，可以通过 `CUTTALK_SUBTITLE_PACK` 指定已准备的组件目录。直接导入或手工校对中英 SRT 无需这些模型。
+
 ## 剪辑技术
 
 | 能力 | 代码入口 |
 | --- | --- |
 | 根据转录推荐片段，回到原片核对起止时间 | [`clip_selection.py`](clip_selection.py) · [`clip_story.py`](clip_story.py) |
+| 按原片顺序生成完整成片，保留章节、结论和待复核提醒 | [`clip_complete.py`](clip_complete.py) · [`chapter_topics.py`](chapter_topics.py) |
+| 从真实画面标记整理无对白或实拍流程，用时间线复核成片 | [`clip_procedure.py`](clip_procedure.py) · [`editorial_review.py`](editorial_review.py) |
+| 导入公开视频并显示下载阶段与进度 | [`youtube_download.py`](youtube_download.py) |
 | 识别主体，决定竖屏构图和何时保留全景 | [`reframe.py`](reframe.py) · [`clip_composition.py`](clip_composition.py) |
 | 校对两条字幕轨，保留原声导出 | [`subtitle_translation.py`](subtitle_translation.py) · [`clip_render.py`](clip_render.py) |
 | 把数据、流程、时间线和关系图放进有空间的画幅区域 | [`video_explain.py`](video_explain.py) · [`explain_overlay.py`](explain_overlay.py) |

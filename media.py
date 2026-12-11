@@ -16,7 +16,6 @@ import numpy as np
 
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 MODEL_ROOT = Path(os.environ.get("SHOTBENCH_MODELS") or Path(__file__).resolve().parent / "models")
-SMALL_WRITER_MODEL = MODEL_ROOT / "translation" / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
 _recognizer = None
 _llm = None
 _model_lock = threading.Lock()
@@ -84,13 +83,19 @@ def parse_srt(raw, duration, *, bilingual=False):
                 if first and split < len(lines) and languages[split] and len(set(languages[split:])) == 1:
                     cue.update(text=" ".join(part.strip() for part in lines[:split]),
                                translation=" ".join(part.strip() for part in lines[split:]))
+                    import subtitle_local
+
+                    left = subtitle_local.language(cue["text"])
+                    right = subtitle_local.language(cue["translation"])
+                    if {left, right} == {"zh", "en"}:
+                        cue["subtitle_tracks"] = {left: cue["text"], right: cue["translation"]}
             result.append(cue)
     if not result:
         raise ValueError("字幕需为 UTF-8 SRT，且至少有一条时间轴落在原片内。")
     return sorted(result, key=lambda x:x["start"])
 
 
-def transcribe(path, meta, report):
+def transcribe(path, meta, report, *, language=None):
     if not meta["audio"]:
         return []
     global _recognizer
@@ -100,6 +105,31 @@ def transcribe(path, meta, report):
     # Keep the undecoded tail in memory so the quiet-boundary rule is identical to the WAV path.
     carry = b""
     pos = 0
+    whisper = None
+    if language is not None:
+        import subtitle_local
+
+        paths = subtitle_local.whisper_paths()
+        if paths:
+            import sherpa_onnx
+
+            whisper = sherpa_onnx.OfflineRecognizer.from_whisper(
+                *(str(file) for file in paths), language="" if language == "auto" else language,
+                task="transcribe", num_threads=3, enable_token_timestamps=True)
+        else:
+            import whisper_cpp
+
+            if language in ("auto", "es", "fr", "de") and (runtime := whisper_cpp.paths(subtitle_local.PACK)):
+                if language == "auto" and all((MODEL_ROOT/"sensevoice-small-int8"/name).is_file()
+                                              for name in ("model.int8.onnx", "tokens.txt")):
+                    report("正在判断原声语言")
+                    if whisper_cpp.opening_language(path, runtime) == "zh":
+                        language = "zh"
+                        report("检测到中文，正在使用本机中文转录")
+                if language != "zh":
+                    return whisper_cpp.transcribe(path, meta["duration"], report, language, runtime)
+            if language not in ("auto", "zh", "en", "ja"):
+                raise ValueError("请安装短剪离线多语转录组件，或导入这段原声的 SRT 字幕。")
     args = [FF,"-nostdin","-loglevel","error","-i",str(path),"-vn","-ar",str(rate),"-ac","1","-f","s16le","pipe:1"]
     with tempfile.TemporaryFile(dir=path.parent) as error_log:
         proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=error_log,
@@ -116,7 +146,7 @@ def transcribe(path, meta, report):
                 carry = raw[2*count:]
                 samples = data[:count]
                 if np.mean(samples**2) > 0.000003:
-                    if _recognizer is None:
+                    if whisper is None and _recognizer is None:
                         import sherpa_onnx
                         model = MODEL_ROOT/"sensevoice-small-int8"
                         with _model_lock:
@@ -124,13 +154,22 @@ def transcribe(path, meta, report):
                                 _recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
                                     model=str(model/"model.int8.onnx"), tokens=str(model/"tokens.txt"),
                                     num_threads=3, language="auto", use_itn=True)
-                    stream = _recognizer.create_stream()
+                    recognizer = whisper or _recognizer
+                    stream = recognizer.create_stream()
                     stream.accept_waveform(16000,samples)
-                    _recognizer.decode_stream(stream)
+                    recognizer.decode_stream(stream)
                     result=stream.result
                     s = re.sub(r"<\|.*?\|>","",result.text).strip()
-                    if s: segments.append(dict(start=pos/16000,end=(pos+count)/16000,text=s,
-                        tokens=list(result.tokens),times=[round(pos/16000+t,3) for t in result.timestamps]))
+                    start, end = pos / rate, min(meta["duration"], (pos + count) / rate)
+                    if s and start < end:
+                        times = [max(start, min(end, round(start + t, 3))) for t in result.timestamps]
+                        row = dict(start=start, end=end, text=s, tokens=list(result.tokens), times=times)
+                        if language is not None:
+                            detected = str(getattr(result, "lang", "")).strip("<|>")
+                            pinned = language if language != "auto" else detected
+                            if pinned in subtitle_local.LANGUAGES:
+                                row["source_language"] = pinned
+                        segments.append(row)
                 pos += count
                 report(f"本地转录 {min(100,round(pos/(meta['duration']*rate)*100))}%")
             if proc.wait():
@@ -187,7 +226,7 @@ def local_writer():
     from llama_cpp import Llama
     with _model_lock:
         if _llm is None:
-            _llm=Llama(model_path=str(SMALL_WRITER_MODEL),
+            _llm=Llama(model_path=str(MODEL_ROOT/"writer"/"qwen2.5-1.5b-instruct-q4_k_m.gguf"),
                        n_ctx=3072,n_threads=4,verbose=False)
     return _llm
 

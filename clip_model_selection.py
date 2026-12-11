@@ -52,10 +52,11 @@ def _letters(text):
     return "".join(char for char in unicodedata.normalize("NFKC", text).casefold() if char.isalnum())
 
 
-def _timed_sentences(text, start, end, tokens, times):
+def _timed_sentences(text, start, end, tokens, times, *, extra_boundaries=()):
     """Split inside an ASR cue only when token times match its displayed text."""
     original = [(start, end, text)]
-    boundaries = [match.end() for match in _SENTENCE_END.finditer(text) if match.end() < len(text)]
+    boundaries = sorted({match.end() for match in _SENTENCE_END.finditer(text) if match.end() < len(text)} |
+                        {point for point in extra_boundaries if 0 < point < len(text)})
     if (not boundaries or not isinstance(tokens, (list, tuple)) or not isinstance(times, (list, tuple))
             or not tokens or len(tokens) != len(times)):
         return original

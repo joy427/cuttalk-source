@@ -262,7 +262,10 @@ def split_captions(cues, boundaries):
         at, beginning = cue["start"], 0
         for end, until in sorted([*splits, (len(text), cue["end"])]):
             if beginning < end <= len(text) and at < until <= cue["end"]:
-                yield dict(start=at, end=until, text=text[beginning:end].strip())
+                part = dict(start=at, end=until, text=text[beginning:end].strip())
+                if cue.get("source_language"):
+                    part["source_language"] = cue["source_language"]
+                yield part
                 at, beginning = until, end
 
 

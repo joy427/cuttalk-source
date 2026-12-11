@@ -9,6 +9,16 @@
     space: "空间示意",
     emotion: "情绪提示",
   };
+  const tracks = {
+    calm: "舒缓氛围",
+    pulse: "科技节拍",
+    documentary: "纪实铺底",
+    piano: "柔和钢琴",
+    acoustic: "木质拨弦",
+    lofi: "低保真律动",
+    cinematic: "电影氛围",
+    minimal: "极简留白",
+  };
   const dialog = $("videoExplainDialog");
   const openButton = $("videoExplainOpen");
   const closeButton = $("videoExplainClose");
@@ -17,12 +27,60 @@
   const saveButton = $("videoExplainSave");
   const retryButton = $("videoExplainRetry");
   const music = $("videoExplainMusic");
+  const musicButton = $("videoExplainMusicSample");
+  const completeMusic = $("clipCompleteMusic");
+  const completeMusicButton = $("clipCompleteMusicSample");
   const status = $("videoExplainStatus");
   const cardsBox = $("videoExplainCards");
   const suggestionsBox = $("videoExplainSuggestions");
   const preview = $("videoExplainPreview");
   const player = $("videoExplainPlayer");
   let session = null;
+  let sampleButton = null;
+  const sample = new Audio();
+
+  for (const select of [music, completeMusic]) {
+    for (const [id, name] of Object.entries(tracks)) option(select, name, id);
+  }
+
+  function stopSample() {
+    sample.pause();
+    if (sampleButton) {
+      sampleButton.textContent = "试听配乐";
+      sampleButton.setAttribute("aria-pressed", "false");
+      sampleButton = null;
+    }
+  }
+
+  function listen(select, button, onError) {
+    if (!Object.hasOwn(tracks, select.value)) return;
+    if (button === sampleButton) {
+      stopSample();
+      return;
+    }
+    stopSample();
+    sampleButton = button;
+    sample.src = "/api/explain/music/" + encodeURIComponent(select.value) + ".wav";
+    button.textContent = "停止试听";
+    button.setAttribute("aria-pressed", "true");
+    sample.play().catch(() => {
+      if (sampleButton === button && !sample.paused) return;
+      if (sampleButton === button) {
+        stopSample();
+        onError();
+      }
+    });
+  }
+
+  sample.addEventListener("ended", stopSample);
+  musicButton.addEventListener("click", () => listen(music, musicButton, () => feedback("配乐试听暂不可用。", "error")));
+  completeMusicButton.addEventListener("click", () => listen(completeMusic, completeMusicButton,
+    () => paintClipTask("配乐试听暂不可用。", "error")));
+  completeMusic.addEventListener("change", () => {
+    stopSample();
+    completeMusicButton.disabled = !Object.hasOwn(tracks, completeMusic.value);
+  });
+  $("clipCompleteForm").addEventListener("submit", stopSample);
 
   function sameSource(current) {
     return p?.id === current.project && p.source?.file === current.file;
@@ -43,6 +101,7 @@
     suggestButton.title = current.hasSubtitles ? "" : "原片有字幕后可生成图解建议。";
     addButton.disabled = !workable;
     music.disabled = !workable;
+    musicButton.disabled = !workable || !Object.hasOwn(tracks, music.value);
     saveButton.disabled = !workable || !current.dirty;
     retryButton.disabled = !!current.operation;
     retryButton.hidden = current.loaded || !!current.operation;
@@ -83,7 +142,7 @@
   function fromServer(current, value) {
     verifySource(current, value);
     current.cards = tidyCards(value.cards);
-    music.value = ["none", "calm", "pulse"].includes(value.music) ? value.music : "none";
+    music.value = Object.hasOwn(tracks, value.music) ? value.music : "none";
   }
 
   async function request(current, operation, progress, work) {
@@ -109,6 +168,7 @@
 
   function sourcePreview(current, seconds) {
     if (!active(current) || !Number.isFinite(seconds)) return;
+    stopSample();
     // Leave the editor's source position and any unsaved cuts intact.
     $("clipOriginal").pause();
     $("clipOutput").pause();
@@ -311,6 +371,7 @@
 
   openButton.addEventListener("click", () => {
     if (!p?.source?.file || busy) return;
+    stopSample();
     session = {
       project:p.id, file:p.source.file, duration:Number(p.source.duration),
       hasSubtitles:!!p.rows?.length, url:path("/explain"), loaded:false,
@@ -339,6 +400,7 @@
   });
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    stopSample();
     setPlayer(player, "");
     session = null;
     openButton.focus({preventScroll:true});
@@ -350,7 +412,10 @@
     }
   });
   retryButton.addEventListener("click", () => { if (session) void load(session); });
-  music.addEventListener("change", () => { if (session) markDirty(session); });
+  music.addEventListener("change", () => {
+    stopSample();
+    if (session) markDirty(session);
+  });
   addButton.addEventListener("click", () => {
     const current = session;
     if (!current || !active(current)) return;

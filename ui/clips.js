@@ -19,6 +19,7 @@ let clipModelCatalog={providers:[],profiles:{},local_available:false};
 let clipModelRefresh=null,clipModelWorking=false;
 let clipSubtitleCapability=false,clipSubtitleConsentScope="",clipSubtitleWorking=false;
 let clipSubtitleReview=null;
+let clipReviewExport="",clipReviewEnd=null,clipReviewFrame=null;
 
 function clipStamp(sec){
   const units=Math.floor(sec);
@@ -40,14 +41,56 @@ function fieldPresetLabel(plan){
   return Object.hasOwn(clipFieldPresets,plan?.preset)?clipFieldPresets[plan.preset]:"";
 }
 const clipToolButtons=[...$("clips").querySelectorAll("[data-clip-tool]")];
+let clipTool="complete";
 for(const button of clipToolButtons)button.onclick=()=>{
   if(busy)return;
-  const field=button.dataset.clipTool==="field";
-  $("clipCandidateOptions").hidden=field;
-  $("clipFieldOptions").hidden=!field;
-  $("clips").querySelector('[data-clip-step="generate"]').textContent=field?"生成方案":"生成候选";
-  for(const tool of clipToolButtons)tool.setAttribute("aria-pressed",String(tool===button));
+  setClipTool(button.dataset.clipTool);
 };
+function setClipTool(tool){
+  clipTool=tool;
+  for(const button of clipToolButtons){
+    const active=button.dataset.clipTool===tool;
+    button.setAttribute("aria-pressed",String(active));
+    $(button.getAttribute("aria-controls")).hidden=!active;
+  }
+  const labels={complete:"生成成片",candidate:"生成候选",field:"生成方案"};
+  $("clips").querySelector('[data-clip-step="generate"]').textContent=labels[tool];
+  $("clipMethod").hidden=tool==="complete";
+}
+setClipTool(clipTool);
+function isCompleteClip(item){
+  return Boolean(item?.id&&(item.id===p.clips?.complete_id||item.complete));
+}
+function latestCompleteClip(){
+  const items=p.clips?.items||[];
+  return items.find(item=>item.id===p.clips.complete_id)||items.find(isCompleteClip);
+}
+function paintLatestCompleteClip(item){
+  $("clipCompleteLast").hidden=!item;
+  if(!item)return;
+  const verified=item.complete?.complete===true&&item.export;
+  $("clipCompleteLastStatus").textContent=verified?completeScope(item.complete.scope):item.export?"待复核成片":"待复核方案";
+  $("clipCompleteLastTitle").textContent=item.title;
+  $("clipCompleteOpen").textContent=item.export?"查看成片":"查看方案";
+}
+function completeScope(scope){
+  return ({mainline:"长片主线",route:"空间导览",question:"访谈问答",comparison:"对照解释",topic:"单题成片",
+    procedure:"实操教程",visual:"镜头成片"})[scope]||"完整成片";
+}
+$("clipCompleteOpen").onclick=()=>{
+  if(busy)return;
+  const item=latestCompleteClip();
+  if(!item)return;
+  openClip(item);
+  paintClipList();
+  focusCompleteClip(item);
+};
+function focusCompleteClip(item){
+  if(tab!=="clips")return;
+  const button=item.export?$("clipPlayOutput"):$("clipCompletePlanTitle");
+  button.focus({preventScroll:true});
+  button.scrollIntoView({block:"nearest"});
+}
 $("clipFieldPreset").onchange=()=>{
   $("clipFieldFocus").placeholder=$("clipFieldPreset").value==="property"?"如采光、动线或费用":"如先讲清结论和依据";
 };
@@ -62,7 +105,8 @@ function paintClips(){
   if(clipProject!==p.id){
     const query=new URLSearchParams(location.search);
     clipProject=p.id;clipId=query.get("project")===p.id?query.get("clip")||"":"";
-    clipTime=0;clipChecks.clear();$("clipFocus").value="";$("clipFieldFocus").value="";
+    clipTime=0;clipChecks.clear();$("clipFocus").value="";$("clipFieldFocus").value="";$("clipCompleteFocus").value="";
+    resetClipVisualMarks();
     $("clipModelConsent").checked=false;
     clearSubtitleConsents();
     $("clipModelKey").value="";
@@ -92,9 +136,11 @@ function paintClips(){
   setPlayer(video,sourceUrl);
   updateClipRows();
   const all=p.clips?.items||[];
+  const complete=latestCompleteClip();
+  paintLatestCompleteClip(complete);
   const method=p.clips?.method||"";
   $("clipMethod").textContent=Object.values(clipFieldPresets).some(label=>method==="实拍成片 · "+label)?"":method;
-  if(!all.some(s=>s.id===clipId))clipId=all[0]?.id||"";
+  if(!all.some(s=>s.id===clipId))clipId=(complete||all[0])?.id||"";
   paintClipList();
   const item=all.find(s=>s.id===clipId);
   $("clipEditor").hidden=!item;
@@ -194,10 +240,11 @@ function paintClipModelSettings(){
   paintClipSubtitleTools();
 }
 function subtitleProvider(){
-  const id=activeClipModel||"local";
+  if(clipModelCatalog.subtitle_offline_available)return {label:"本机离线字幕",ready:true,remote:false};
+  const id=activeClipModel;
   const provider=clipModelProvider(id),profile=clipModelCatalog.profiles[id];
   const ready=provider&&(id==="local"?subtitleLocalAvailable():!!profile&&(!provider.key_required||profile.key_saved));
-  return {label:ready?provider.label+(profile?.model?" · "+profile.model:""):"请配置翻译模型。",
+  return {label:ready?provider.label+(profile?.model?" · "+profile.model:""):"可导入译文 SRT，或使用离线补译。",
     ready,remote:ready&&clipProfileIsRemote(provider,profile)};
 }
 function clearSubtitleConsents(){
@@ -226,7 +273,7 @@ function paintSelectedClipSubtitleTools(segments=takeSegments()){
   const saved=p.clips?.items?.find(item=>item.id===clipId);
   const current=saved&&subtitleDraftKey(saved.segments,saved.edits||{})===key;
   const coverage=current?saved.subtitle_coverage:null;
-  const overlap=clipRows.some(row=>/[A-Za-z\u3400-\u9fff]/.test(clipEdits[row.start.toFixed(3)]??row.text)&&
+  const overlap=clipRows.some(row=>/[A-Za-z\u3041-\u30ff\u3400-\u9fff]/.test(clipEdits[row.start.toFixed(3)]??row.text)&&
     segments.some(segment=>row.start<segment.end&&row.end>segment.start));
   const total=coverage?.total, missing=coverage?.missing;
   const complete=Number.isInteger(total)&&total>0&&missing===0;
@@ -234,7 +281,7 @@ function paintSelectedClipSubtitleTools(segments=takeSegments()){
   const bilingual=$("clipSubtitleMode").value==="bilingual";
   const message=empty?"当前剪辑范围没有可翻译的字幕。":complete?"当前剪辑的译文已齐。":
     Number.isInteger(missing)&&missing>0?"当前剪辑缺少 "+missing+" 条译文。":"尚未核对当前剪辑范围的译文。";
-  const status=message+(bilingual&&!complete&&!empty?" 双语导出前需补齐。":"");
+  const status=message+(bilingual&&!complete&&!empty?" 导出时在本机补译，待核对的句子保留原文。":"");
   if($("clipSubtitleCoverage").textContent!==status)$("clipSubtitleCoverage").textContent=status;
   const provider=subtitleProvider();
   $("clipTranslateCurrent").disabled=empty||complete||clipSubtitleWorking;
@@ -245,7 +292,8 @@ function paintSelectedClipSubtitleTools(segments=takeSegments()){
   $("clipTranslateCurrentRemote").hidden=empty||complete||!provider.remote;
 }
 function paintClipSubtitleTools(){
-  const missing=p?.source&&clipRows.some(row=>!row.translation&&/[A-Za-z\u3400-\u9fff]/.test(row.text));
+  const missing=p?.source&&clipRows.some(row=>!row.translation&&!(row.subtitle_tracks?.zh&&row.subtitle_tracks?.en)&&
+    /[A-Za-z\u3041-\u30ff\u3400-\u9fff]/.test(row.text));
   const provider=subtitleProvider();
   $("clipSubtitleTools").hidden=!missing;
   $("clipTranslateModel").textContent=provider.label;
@@ -314,8 +362,8 @@ function paintClipModelForm(){
   $("clipModelTest").hidden=!external;
   $("clipModelForget").hidden=!profile||local;
   $("clipModelForget").textContent="删除已保存配置";
-  $("clipModelSave").disabled=!provider||(local&&!localSelection&&!localTranslation);
-  $("clipModelSave").textContent=local?"使用本机 Qwen":"保存并使用";
+  $("clipModelSave").disabled=local&&!localSelection&&!localTranslation;
+  $("clipModelSave").textContent=!provider?"使用本地规则":local?"使用本机 Qwen":"保存并使用";
   const link=$("clipModelConsole");
   try{
     const target=new URL(provider?.console_url||"");
@@ -328,7 +376,7 @@ async function openClipModelSettings(){
   if(busy)return;
   $("clipModelOpen").focus({preventScroll:true});
   modelDialog.showModal();
-  $("clipModelProvider").replaceChildren(new Option("选择模型服务",""));
+  $("clipModelProvider").replaceChildren(new Option("不使用大模型",""));
   paintClipModelForm();
   describeClipModel("正在载入模型服务…");
   try{
@@ -344,7 +392,13 @@ async function openClipModelSettings(){
 async function changeClipModel(action){
   if(clipModelWorking)return;
   const provider=clipModelProvider($("clipModelProvider").value);
-  if(!provider)return;
+  if(!provider){
+    if(action!=="save")return;
+    setActiveClipModel("");
+    setClipSelectionMode("rules");
+    modelDialog.close();
+    return;
+  }
   if(provider.id==="local"){
     if(!clipModelCatalog.local_available&&!subtitleLocalAvailable())return;
     setActiveClipModel(provider.id);
@@ -384,7 +438,10 @@ async function changeClipModel(action){
       describeClipModel("配置已保存，选段将使用 "+provider.label+"。");
     }else{
       delete clipModelCatalog.profiles[provider.id];
-      if(activeClipModel===provider.id)setActiveClipModel("");
+      if(activeClipModel===provider.id){
+        setActiveClipModel("");
+        setClipSelectionMode("rules");
+      }
       paintClipModelForm();
       describeClipModel("已删除配置和密钥。");
     }
@@ -468,7 +525,7 @@ function updateClipBatch(){
 }
 function paintClipList(){
   const box=$("clipItems");box.replaceChildren();
-  const items=p.clips?.items||[];
+  const items=(p.clips?.items||[]).filter(item=>!isCompleteClip(item));
   const validIds=new Set(items.map(item=>item.id));
   for(const id of clipChecks)if(!validIds.has(id))clipChecks.delete(id);
   $("clipCandidateCount").textContent=items.length;
@@ -511,6 +568,12 @@ function paintClipList(){
 }
 function setClipOutput(id){
   const url=id?path("/export/"+id+"/short.mp4"):"";
+  const reviewKey=id?p.id+":"+id:"";
+  if(clipReviewExport!==reviewKey){
+    stopClipReviewWindow();
+    clipReviewExport=reviewKey;
+    $("clipOutputReview").open=false;
+  }
   setPlayer($("clipOutput"),url);
   $("clipEmptyPreview").hidden=!!id;
   $("clipPlayOutput").hidden=!id;
@@ -536,16 +599,151 @@ function setClipOutput(id){
   for(const s of segments){
     const jump=node("button",clipStamp(s.start)+" · "+(labels[s.mode]||s.mode));
     jump.title=s.start+"–"+s.end+" 秒";
-    jump.onclick=()=>{const v=$("clipOutput");v.currentTime=s.start;v.focus();};
+    jump.onclick=()=>jumpToReviewedMoment($("clipOutput"),s.start);
     steps.append(jump);
   }
-  const review=$("clipReviewSteps");review.replaceChildren();
-  $("clipOutputReview").hidden=!exported?.review?.length;
-  for(const point of exported?.review||[]){
-    const jump=node("button",clipStamp(point.start)+" · "+point.text,point.risk?"clip-review-risk":"");
-    jump.onclick=()=>{const v=$("clipOutput");v.currentTime=point.start;v.focus();};
-    review.append(jump);
+  paintOutputReview(exported);
+}
+function clipReviewStamp(seconds){
+  const ticks=Math.round(seconds*10);
+  return clipStamp(ticks/10)+(ticks%10?"."+ticks%10:"");
+}
+function reviewSpan(start,end,duration){
+  if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||start>=end)return null;
+  const stop=Number.isFinite(duration)?Math.min(duration,end):end;
+  return stop>start?{start,end:stop}:null;
+}
+function reviewButton(text,action,type=""){
+  const button=node("button",text,type);
+  button.type="button";
+  button.onclick=action;
+  return button;
+}
+function jumpToReviewedMoment(player,time){
+  stopClipReviewWindow();
+  $("clipOutput").pause();
+  if(player===$("clipOriginal")){
+    seekClip(time);
+    paintTranscript(time);
+  }else{
+    clipEnd=null;
+    remainingPreview=[];
+    $("clipOriginal").pause();
+    player.currentTime=time;
   }
+  player.focus({preventScroll:true});
+  player.scrollIntoView({block:"nearest"});
+}
+function stopClipReviewWindow(){
+  clipReviewEnd=null;
+  if(clipReviewFrame!==null){
+    $("clipOutput").cancelVideoFrameCallback?.(clipReviewFrame);
+    clipReviewFrame=null;
+  }
+}
+function checkClipReviewWindow(time){
+  if(clipReviewEnd===null||time<clipReviewEnd)return;
+  const v=$("clipOutput"), end=Math.min(clipReviewEnd,v.duration||Infinity);
+  stopClipReviewWindow();
+  v.pause();
+  v.currentTime=end;
+}
+function watchClipReviewFrame(_,frame){
+  clipReviewFrame=null;
+  checkClipReviewWindow(frame.mediaTime);
+  const player=$("clipOutput");
+  if(clipReviewEnd!==null&&!player.paused){
+    clipReviewFrame=player.requestVideoFrameCallback(watchClipReviewFrame);
+  }
+}
+async function playClipReviewWindow(span){
+  const player=$("clipOutput");
+  jumpToReviewedMoment(player,span.start);
+  clipReviewEnd=span.end;
+  try{
+    await player.play();
+    if(clipReviewEnd!==null&&player.requestVideoFrameCallback){
+      clipReviewFrame=player.requestVideoFrameCallback(watchClipReviewFrame);
+    }
+  }catch(error){
+    stopClipReviewWindow();
+    throw error;
+  }
+}
+$("clipOutput").addEventListener("timeupdate",()=>checkClipReviewWindow($("clipOutput").currentTime));
+$("clipOutput").addEventListener("pause",()=>{
+  if($("clipOutput").paused)stopClipReviewWindow();
+});
+$("clipOutput").addEventListener("ended",stopClipReviewWindow);
+$("clipReviewPhone").onclick=()=>{
+  const button=$("clipReviewPhone"), enabled=button.getAttribute("aria-pressed")!=="true";
+  button.setAttribute("aria-pressed",String(enabled));
+  $("clipProgram").closest(".clip-monitors").classList.toggle("clip-phone-preview",enabled);
+  $("clipOutput").scrollIntoView({block:"nearest"});
+};
+function paintOutputReview(exported){
+  const panel=$("clipOutputReview"), report=exported?.editorial_review;
+  panel.hidden=!exported;
+  if(!exported)return;
+  const duration=report?.duration??exported.duration;
+  const opening=report?.windows?.opening, ending=report?.windows?.ending;
+  const head=reviewSpan(opening?.start,opening?.end,duration)||reviewSpan(0,Math.min(5,duration),duration);
+  const tail=reviewSpan(ending?.start,ending?.end,duration)||reviewSpan(Math.max(0,duration-5),duration,duration);
+  const first=$("clipReviewOpening"), last=$("clipReviewEnding");
+  first.hidden=!head;
+  last.hidden=!tail||(head?.start===tail.start&&head?.end===tail.end);
+  first.textContent=duration<=5?"播放全片":"播放前 5 秒";
+  first.onclick=()=>run(()=>playClipReviewWindow(head));
+  last.onclick=()=>run(()=>playClipReviewWindow(tail));
+
+  const evidence=$("clipReviewPairs");
+  evidence.replaceChildren();
+  for(const point of report?.evidence||[]){
+    const out=reviewSpan(point.output_start,point.output_end,duration);
+    const source=p.source;
+    const original=source&&source.file===report.source?reviewSpan(point.source_start,point.source_end,source.duration):null;
+    if(!out||typeof point.label!=="string"||!point.label.trim())continue;
+    const item=node("li",undefined,"clip-review-pair");
+    item.append(node("b",point.label));
+    if(point.quote&&point.quote!==point.label)item.append(node("p",point.quote));
+    const links=node("div",undefined,"clip-review-pair-actions");
+    if(original){
+      const toSource=reviewButton("原片 "+clipReviewStamp(original.start),()=>jumpToReviewedMoment($("clipOriginal"),original.start));
+      toSource.title=losslessRange(original.start,original.end);
+      links.append(toSource);
+    }
+    const toOutput=reviewButton("成片 "+clipReviewStamp(out.start),()=>jumpToReviewedMoment($("clipOutput"),out.start));
+    toOutput.title=losslessRange(out.start,out.end);
+    links.append(toOutput);
+    item.append(links);
+    evidence.append(item);
+  }
+  $("clipReviewEvidence").hidden=!evidence.childElementCount;
+
+  const issues=$("clipReviewSteps"), notes=new Map();
+  issues.replaceChildren();
+  for(const flag of [...(report?.flags||[]),...(exported.review||[]).map(point=>({
+    at:point.start,message:point.text,severity:point.risk?"review":"info",
+  }))]){
+    if(typeof flag.message!=="string"||!flag.message.trim())continue;
+    const at=Number.isFinite(flag.at)&&flag.at>=0&&flag.at<duration?flag.at:null;
+    const key=`${at}:${flag.message}`;
+    if(!notes.has(key)||flag.severity==="review")notes.set(key,{...flag,at});
+  }
+  const count=[...notes.values()].filter(flag=>flag.severity==="review").length;
+  for(const mark of notes.values()){
+    const risk=mark.severity==="review", item=node("li",undefined,risk?"clip-review-risk":"");
+    item.append(node("span",risk?"待复核":"提醒","clip-review-kind"));
+    if(mark.at!==null){
+      item.append(reviewButton(clipReviewStamp(mark.at)+" · "+mark.message,
+        ()=>jumpToReviewedMoment($("clipOutput"),mark.at)));
+    }else item.append(node("span",mark.message));
+    issues.append(item);
+  }
+  $("clipReviewIssueGroup").hidden=!issues.childElementCount;
+  const countLabel=$("clipReviewCount");
+  countLabel.textContent=count+" 处待复核";
+  countLabel.hidden=!count;
 }
 function paintClipReveal(){
   const button=$("clipReveal");
@@ -554,6 +752,7 @@ function paintClipReveal(){
 bind("clipPlayOutput",async()=>{
   const video=$("clipOutput");
   if(video.hidden)return;
+  stopClipReviewWindow();
   $("clipOriginal").pause();
   video.scrollIntoView({block:"nearest"});
   await video.play();
@@ -566,13 +765,15 @@ function openClip(item){
   $("clipEditor").hidden=false;
   $("clipPlay").disabled=false;
   $("clipPlayAll").disabled=false;
-  $("clipPlayAll").textContent=fieldPresetLabel(item.production)?"预览完整方案":"预览所选候选";
+  $("clipPlayAll").textContent=isCompleteClip(item)?"预览完整剪辑":
+    fieldPresetLabel(item.production)?"预览完整方案":"预览所选候选";
   paintClipWorkflow(item.export?"export":"review");
   for(const k of ["Title","Hook","Layout","Caption","Placement"]){
     const prop=k.toLowerCase();$("clip"+k).value=item[prop]??clipDefault[prop];
   }
-  $("clipSubtitleMode").value=["bilingual","source"].includes(item.subtitle_mode)?item.subtitle_mode:"auto";
+  $("clipSubtitleMode").value=item.subtitle_mode==="source"?"source":"bilingual";
   $("clipActiveTitle").textContent=$("clipTitle").value;
+  paintCompleteClipPlan(item);
   paintClipFieldPlan(item.production);
   paintClipEvidence(item.evidence);
   clipSegment=0;
@@ -582,6 +783,41 @@ function openClip(item){
   seekClip(clipTime);
   paintTranscript(clipTime);
   setClipOutput(item.export);
+}
+function paintCompleteClipPlan(item){
+  const plan=item.complete;
+  const panel=$("clipCompletePlan");
+  panel.hidden=!plan;
+  if(!plan)return;
+  $("clipCompletePlanTitle").textContent=plan.complete===true?completeScope(plan.scope)+"提纲":"待复核提纲";
+  const budget=$("clipCompletePlanBudget");
+  const exported=p.exports.find(record=>record.id===item.export);
+  const duration=exported?.duration??item.segments.reduce((total,part)=>total+part.end-part.start,0);
+  budget.hidden=!Number.isFinite(plan.budget);
+  budget.textContent="实际 "+duration.toFixed(1)+" 秒 · 上限 "+plan.budget+" 秒";
+  const chapters=$("clipCompleteChapters");
+  chapters.replaceChildren();
+  const rendered=exported?.chapter_progress?.filter(chapter=>Number.isFinite(chapter.end))||[];
+  const isOutput=rendered.length>0;
+  chapters.setAttribute("aria-label",isOutput?"主题与成片时间":"章节与原片时间");
+  for(const chapter of isOutput?rendered:plan.chapters||[]){
+    if(typeof chapter?.label!=="string"||!chapter.label.trim()||!Number.isFinite(chapter.start)||
+        !Number.isFinite(chapter.end)||chapter.start<0||chapter.start>=chapter.end||
+        chapter.start>=(isOutput?duration:p.source.duration))continue;
+    const row=node("li");
+    const button=reviewButton(losslessRange(chapter.start,chapter.end)+" · "+chapter.label,()=>{
+      if(isOutput)jumpToReviewedMoment($("clipOutput"),chapter.start);
+      else{seekClip(chapter.start);paintTranscript(chapter.start);}
+    });
+    row.append(button);
+    chapters.append(row);
+  }
+  for(const [id,strings] of [["clipCompleteTakeaways",plan.takeaways],["clipCompleteWarnings",plan.warnings]]){
+    const list=$(id);
+    list.replaceChildren(...(strings||[]).filter(text=>typeof text==="string"&&text.trim()).map(text=>node("li",text)));
+    list.hidden=!list.childElementCount;
+  }
+  $("clipCompleteTakeawaysTitle").hidden=$("clipCompleteTakeaways").hidden;
 }
 function paintClipFieldPlan(plan){
   const panel=$("clipFieldPlan"),chapters=$("clipFieldChapters"),warnings=$("clipFieldWarnings");
@@ -768,6 +1004,7 @@ async function exportLossless(){
       }else msg("无损片段已导出。可从原片素材旁下载。");
     }catch(error){
       if(losslessRequest!==request||!losslessDialog.open)throw error;
+      if(error.status===402){losslessDialog.close();throw error;}
       describeLossless(error.message,true);
       confirm.disabled=error.status===409||!sameLosslessSegment(scope);
     }
@@ -946,8 +1183,12 @@ async function batch(ids){
     if(current?.clip)clipId=current.clip;
     if(current?.id)selected=current.id;
     await refresh();
-    paintClipTask("MP4 已导出，可在本页播放或下载。"+skippedExplanationNotice(exports),"done");
+    paintClipTask("MP4 已导出，可在本页播放或下载。"+subtitleExportNotice(exports)+skippedExplanationNotice(exports),"done");
   });
+}
+function subtitleExportNotice(exports){
+  const count=exports.reduce((total,item)=>total+(item.subtitle_coverage?.fallback_cues||0),0);
+  return count?"有 "+count+" 句保留原文，可在待复核项定位。":"";
 }
 function paintClipExportProgress(label,progress){
   const box=$("clipExportProgress"),meter=$("clipExportMeter"),stage=$("clipExportStage");
@@ -963,10 +1204,10 @@ function paintClipExportProgress(label,progress){
   }
   box.hidden=false;
 }
-async function trackClipTask(step,label,work,button={generate:$("clipFind"),export:$("clipRender")}[step]){
+async function trackClipTask(step,label,work,button={generate:$("clipFind"),export:$("clipRender")}[step],activeLabel=""){
   const previous=$("clips").querySelector('[aria-current="step"]')?.dataset.clipStep;
   const original=button?.textContent;
-  if(button)button.textContent=step==="generate"?"正在生成…":"正在导出…";
+  if(button)button.textContent=activeLabel||(step==="generate"?"正在生成…":"正在导出…");
   const exporting=step==="export";
   if(exporting){
     $("clipExportMeter").removeAttribute("aria-valuenow");
@@ -988,6 +1229,22 @@ async function importProject(title){
     const next=await api("/api/projects",{title:title.slice(0,85)});await list(next.id);
   }
 }
+function finishClipImport(){
+  const next={complete:"clipCompleteGenerate",candidate:"clipFind",field:"clipFieldGenerate"};
+  paintClipTask("素材已导入。","done");
+  $(next[clipTool]).focus();
+}
+function paintYoutubeImportProgress(label,progress){
+  const stage=$("clipImportStage"),meter=$("clipImportMeter"),percent=$("clipImportPercent");
+  if(stage.textContent!==label)stage.textContent=label;
+  if(Number.isFinite(progress?.current)&&Number.isFinite(progress?.total)&&progress.total>0){
+    meter.value=Math.round(100*progress.current/progress.total);
+    percent.textContent=meter.value+"%";
+  }else{
+    meter.removeAttribute("value");
+    percent.textContent="";
+  }
+}
 $("clipLocal").onsubmit=e=>{
   e.preventDefault();run(()=>trackClipTask("import","正在读取素材…",async report=>{
     const data=new FormData(e.target);
@@ -998,15 +1255,27 @@ $("clipLocal").onsubmit=e=>{
     await importProject(data.get("video").name);
     data.set("analyze_visual","false");
     const j=await api(path("/source"),data);await watch(j.job,report);e.target.reset();await refresh();
-    paintClipTask("素材已导入。可以生成候选。","done");$("clipFind").focus();
+    finishClipImport();
   }));
 };
 $("clipLink").onsubmit=e=>{
-  e.preventDefault();run(()=>trackClipTask("import","正在读取 YouTube 链接…",async report=>{
-    const url=new FormData(e.target).get("url");
-    await importProject("YouTube 原声剪辑");
-    const j=await api(path("/youtube-source"),{url});await watch(j.job,report);e.target.reset();await refresh();
-    paintClipTask("素材已导入。可以生成候选。","done");$("clipFind").focus();
+  e.preventDefault();run(()=>trackClipTask("import","正在读取 YouTube 链接…",async()=>{
+    const panel=$("clipImportProgress"),button=e.target.querySelector('button[type="submit"],button:not([type])');
+    button.disabled=true;
+    panel.hidden=false;
+    paintClipTask("");
+    paintYoutubeImportProgress("正在读取 YouTube 链接…");
+    try{
+      const url=new FormData(e.target).get("url");
+      await importProject("YouTube 原声剪辑");
+      const j=await api(path("/youtube-source"),{url});
+      await watch(j.job,paintYoutubeImportProgress);
+      e.target.reset();await refresh();
+      finishClipImport();
+    }finally{
+      panel.hidden=true;
+      button.disabled=false;
+    }
   }));
 };
 const clipImportArea=$("clipImport");
@@ -1096,7 +1365,12 @@ async function translateClipSubtitles(selected=false){
     if(selected&&clipModelCatalog.clip_subtitle_translation!==true)throw Error("当前短剪版本不支持按短片补译。");
     if(!isSameText())throw Error("剪辑范围或原文已改动，请重新确认补译。");
     const consent=$(selected?"clipTranslateCurrentConsent":"clipTranslateConsent");
-    const model=clipModelRequest(activeClipModel||"local",consent,subtitleLocalAvailable());
+    if(!clipModelCatalog.subtitle_offline_available&&!activeClipModel){
+      throw Error("本机离线补译暂不可用。可以导入译文 SRT，或先按原文生成成片。");
+    }
+    const model=clipModelCatalog.subtitle_offline_available
+      ? {provider:"offline"}
+      : clipModelRequest(activeClipModel,consent,subtitleLocalAvailable());
     if(model.allow_remote)consent.checked=false;
     const payload={model,from_second:fromSecond};
     if(selected){
@@ -1154,12 +1428,18 @@ function closeClipSubtitleReview(discard=false){
 function subtitleReviewCue(){
   return clipSubtitleReview?.cues[$("clipSubtitleReviewCue").selectedIndex];
 }
-function paintSubtitleReviewCue(){
+function paintSubtitleReviewCue(usePrevious=false){
   const cue=subtitleReviewCue();
   if(!cue)return;
+  const language=$("clipSubtitleReviewLang");
+  const previous=usePrevious?language.value:"";
+  const targets=["zh","en"].filter(value=>value!==cue.source_language);
+  language.replaceChildren(...targets.map(value=>new Option(value==="zh"?"中文":"英语",value)));
+  if(targets.includes(previous))language.value=previous;
   $("clipSubtitleReviewTime").textContent="片中 "+losslessRange(cue.start,cue.end);
   $("clipSubtitleReviewText").textContent=cue.text;
-  $("clipSubtitleReviewValue").value=clipSubtitleReview.drafts.get(cue.key)??cue.translation??"";
+  const key=cue.key+":"+language.value;
+  $("clipSubtitleReviewValue").value=clipSubtitleReview.drafts.get(key)??cue.subtitle_tracks?.[language.value]??"";
   $("clipSubtitleReviewListen").disabled=!Number.isFinite(cue.source_start)||!Number.isFinite(cue.source_end);
   subtitleReviewState("");
 }
@@ -1198,21 +1478,22 @@ async function saveClipSubtitleReview(){
   if(!review||!cue)return;
   const scope=review.scope,value=$("clipSubtitleReviewValue"),save=$("clipSubtitleReviewSave");
   const translation=value.value.trim();
+  const lang=$("clipSubtitleReviewLang").value;
   if(!translation){subtitleReviewState("请填写译文。",true);value.focus();return;}
   if(!isClipSubtitleScope(scope,true)){closeClipSubtitleReview(true);return;}
   const selection=$("clipSubtitleReviewCue");
   save.disabled=selection.disabled=value.disabled=true;
   subtitleReviewState("正在保存译文…");
   try{
-    const result=await api(subtitleReviewPath(scope),{source:scope.source,key:cue.key,translation});
+    const result=await api(subtitleReviewPath(scope),{source:scope.source,key:cue.key,translation,lang});
     if(clipSubtitleReview!==review||!isClipSubtitleScope(scope,true))return;
     if(result.cue?.key!==cue.key)throw Error("译文无法与当前原句对应，请重新打开校对。");
-    for(const saved of review.cues)if(saved.key===cue.key)saved.translation=result.cue.translation;
-    review.drafts.delete(cue.key);
+    for(const saved of review.cues)if(saved.key===cue.key)saved.subtitle_tracks=result.cue.subtitle_tracks;
+    review.drafts.delete(cue.key+":"+lang);
     const clip=p.clips?.items?.find(item=>item.id===scope.id);
     if(clip)clip.subtitle_coverage=result.coverage;
     paintSelectedClipSubtitleTools();
-    paintSubtitleReviewCue();
+    paintSubtitleReviewCue(true);
     subtitleReviewState("译文已保存。再次导出即可使用。");
   }catch(error){
     if(clipSubtitleReview===review)subtitleReviewState(error.message,true);
@@ -1221,16 +1502,117 @@ async function saveClipSubtitleReview(){
 $("clipSubtitleReviewOpen").onclick=()=>{
   if(!$("clipSubtitleReview").hidden)closeClipSubtitleReview();else run(openClipSubtitleReview);
 };
-$("clipSubtitleReviewCue").onchange=paintSubtitleReviewCue;
+$("clipSubtitleReviewCue").onchange=()=>paintSubtitleReviewCue();
+$("clipSubtitleReviewLang").onchange=()=>paintSubtitleReviewCue(true);
 $("clipSubtitleReviewValue").oninput=event=>{
   const cue=subtitleReviewCue();
-  if(cue)clipSubtitleReview.drafts.set(cue.key,event.target.value);
+  if(cue)clipSubtitleReview.drafts.set(cue.key+":"+$("clipSubtitleReviewLang").value,event.target.value);
 };
 $("clipSubtitleReviewForm").onsubmit=event=>{event.preventDefault();run(saveClipSubtitleReview);};
 bind("clipSubtitleReviewListen",()=>{
   const cue=subtitleReviewCue();
   if(cue&&isClipSubtitleScope(clipSubtitleReview.scope,true))return preview([{start:cue.source_start,end:cue.source_end}]);
 });
+function clipVisualField(kind){
+  const role={goal:"目标",action:"动作",result:"结果"}[kind];
+  const group=node("fieldset",undefined,"clip-visual-mark");
+  group.dataset.kind=kind;
+  group.append(node("legend",role));
+  const topic=document.createElement("input");
+  topic.maxLength=52;topic.required=true;topic.placeholder=kind==="action"?"如：把支架翻到背面":"写明画面中的主题";
+  topic.dataset.field="label";
+  const labelled=(text,input)=>{const field=node("label",text);field.append(input);return field;};
+  const stamp=(which,text)=>{
+    const number=document.createElement("input");
+    number.type="number";number.min="0";number.step="0.01";number.required=true;number.dataset.field=which;
+    const wrapper=node("div",undefined,"clip-visual-time");
+    const fromPlayer=node("button","取当前帧");
+    fromPlayer.type="button";fromPlayer.setAttribute("aria-label",`使用原片当前时间作为${role}${text}`);
+    fromPlayer.onclick=()=>{number.value=$("clipOriginal").currentTime.toFixed(2);};
+    wrapper.append(labelled(text+"（秒）",number),fromPlayer);
+    return wrapper;
+  };
+  group.append(labelled("画面主题",topic),stamp("start","起点"),stamp("end","终点"));
+  if(kind==="action"){
+    const remove=node("button","移除动作");remove.type="button";
+    remove.onclick=()=>{
+      if($("clipVisualMarks").querySelectorAll('[data-kind="action"]').length>1){group.remove();syncClipVisualMarks();}
+    };
+    remove.dataset.removeAction="";group.append(remove);
+  }
+  return group;
+}
+function syncClipVisualMarks(){
+  const enabled=$("clipVisualMarksEnabled").checked;
+  const container=$("clipVisualMarks");
+  $("clipVisualMarksEditor").hidden=!enabled;
+  for(const group of container.children)group.disabled=!enabled;
+  const removes=container.querySelectorAll("[data-remove-action]");
+  for(const button of removes)button.hidden=removes.length===1;
+  $("clipVisualMarksAdd").disabled=!enabled||container.childElementCount>=6;
+}
+function resetClipVisualMarks(){
+  $("clipVisualMarksEnabled").checked=false;
+  $("clipVisualMarksSilent").checked=false;
+  $("clipVisualMarksDetails").open=false;
+  $("clipVisualMarks").replaceChildren(...["goal","action","result"].map(clipVisualField));
+  syncClipVisualMarks();
+}
+$("clipVisualMarksEnabled").onchange=syncClipVisualMarks;
+$("clipVisualMarks").addEventListener("invalid",()=>{$("clipVisualMarksDetails").open=true;},true);
+$("clipVisualMarksAdd").onclick=()=>{
+  const marks=$("clipVisualMarks");
+  if(marks.childElementCount<6){marks.insertBefore(clipVisualField("action"),marks.lastElementChild);syncClipVisualMarks();}
+};
+resetClipVisualMarks();
+$("clipCompleteForm").onsubmit=event=>{
+  event.preventDefault();
+  run(generateCompleteClip);
+};
+async function generateCompleteClip(){
+  if(!p?.source)throw Error("请先导入视频。");
+  const project=p.id,source=p.source.file,prefix=path("");
+  const isCurrent=()=>p?.id===project&&p.source?.file===source;
+  const button=$("clipCompleteGenerate");
+  const marked=$("clipVisualMarksEnabled").checked;
+  const visualMarks=marked?[...$("clipVisualMarks").children].map(group=>({kind:group.dataset.kind,
+    start:group.querySelector('[data-field="start"]').valueAsNumber,end:group.querySelector('[data-field="end"]').valueAsNumber,
+    label:group.querySelector('[data-field="label"]').value.trim()})):null;
+  const inputs={
+    source,maximum:$("clipCompleteMaximum").valueAsNumber,framing:$("clipCompleteFraming").value,
+    style:$("clipCompleteStyle").value,subtitle_mode:$("clipCompleteSubtitles").value,
+    diagrams:$("clipCompleteDiagrams").checked,focus:$("clipCompleteFocus").value.trim(),
+    ...($("clipCompleteMusic").value ? {music:$("clipCompleteMusic").value} : {}),
+    ...(marked?{visual_marks:visualMarks,visual_no_dialogue:$("clipVisualMarksSilent").checked}:{}),
+  };
+  button.disabled=true;
+  try{
+    await trackClipTask("export",marked?"正在检查镜头标记…":"正在分析原片和字幕…",async report=>{
+      let job;
+      try{job=await api(prefix+"/clips/complete",inputs);}
+      catch(error){
+        if(error.status===404&&error.message==="Not Found")throw Error("此版本暂不支持生成完整成片。");
+        throw error;
+      }
+      await watch(job.job,(label,progress)=>{if(isCurrent())report(label,progress);});
+      if(!isCurrent())return;
+      const updated=await api(prefix);
+      if(!isCurrent()||updated.source?.file!==source)return;
+      const item=updated.clips?.items?.find(clip=>clip.id===updated.clips.complete_id);
+      if(!item)throw Error("未找到刚生成的剪辑，请检查项目中的成片。");
+      const exported=updated.exports.find(record=>record.id===item.export);
+      p=updated;
+      clipId=item.id;
+      if(exported)selected=exported.id;
+      paint();
+      const status=exported?(item.complete?.complete===true?"已导出 "+exported.duration.toFixed(1)+" 秒成片。":
+        "已导出 "+exported.duration.toFixed(1)+" 秒待复核成片。请查看提纲和结尾。"):"已保存待复核方案。请查看提纲。";
+      const completed=exported?[exported]:[];
+      paintClipTask(status+subtitleExportNotice(completed)+skippedExplanationNotice(completed),"done");
+      focusCompleteClip(item);
+    },button,"正在生成…");
+  }finally{button.disabled=false;}
+}
 $("clipFieldOptions").onsubmit=event=>{
   event.preventDefault();
   run(generateFieldCut);
@@ -1281,7 +1663,7 @@ async function findClips() {
     const created=(p.clips?.items||[]).filter(item=>!known.has(item.id));
     if(created.length)clipId=created[0].id;
     paint();
-    paintClipTask(created.length?"已生成 "+created.length+" 条候选。当前可预览第一条。":p.clips.method||"本次没有生成候选。","done");
+    paintClipTask(created.length?"已生成 "+created.length+" 条候选。当前可预览第一条。":p.clips?.method||"本次没有生成候选。","done");
     return created;
   });
 }
@@ -1289,8 +1671,12 @@ bind("clipFind",async()=>{
   if((await findClips()).length)$("clipPlayAll").focus();
 });
 bind("clipAuto",async()=>{
-  const ids=(await findClips()).slice(0,3).map(item=>item.id);
-  if(!ids.length)throw Error(p.clips.method);
+  const candidates=await findClips();
+  const ids=candidates.filter(item=>!item.review_required).slice(0,3).map(item=>item.id);
+  if(!ids.length){
+    if(candidates.length)paintClipTask("已生成待复核候选。试听首尾后可逐条导出。","done");
+    return;
+  }
   clipId=ids[0];
   await batch(ids);
 });

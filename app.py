@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from urllib.parse import urlparse,parse_qs
 
@@ -24,6 +24,9 @@ import media
 import visual
 import shooting_design
 import clip_story
+import youtube_download
+import subtitle_local
+import backing_music
 import clip_model_profiles
 import clip_model_provider
 import clip_model_selection
@@ -44,7 +47,7 @@ busy=set()
 PORT=listen_port()
 ORIGIN=f"http://127.0.0.1:{PORT}"
 LOCALHOST_ORIGIN=f"http://localhost:{PORT}"
-VERSION="0.9.11"
+VERSION="0.9.18"
 LOSSLESS_TYPES={"lossless.mp4":"video/mp4","lossless.mkv":"video/x-matroska"}
 app=FastAPI(title="短剪 CutTalk",docs_url=None,redoc_url=None,openapi_url=None)
 with closing(sqlite3.connect(DB)) as db, db:
@@ -175,13 +178,16 @@ def status():
                 export_reveal=hasattr(os, "startfile"),
                 clip_model_local=clip_model_provider.local_paths() is not None,
                 optional_tools={"story_model": find_spec("llama_cpp") is not None
-                                and media.SMALL_WRITER_MODEL.is_file()})
+                                and Path(os.environ.get("CUTTALK_STORY_MODEL") or clip_model_provider.DEFAULT_MODEL).is_file()})
 
 
 @app.get("/api/clip-models")
 def clip_models():
+    component = subtitle_local.status()
     return dict(clip_model_profiles.describe(DATA), clip_subtitle_translation=True,
-                subtitle_local_available=subtitle_translation.local_model_paths() is not None)
+                subtitle_local_available=subtitle_translation.local_model_paths() is not None,
+                subtitle_asr_available=component["asr"], subtitle_offline_available=component["translation"],
+                subtitle_offline_languages=component["translation_languages"])
 
 
 @app.post("/api/clip-models/{provider}/test")
@@ -204,7 +210,8 @@ def forget_clip_model(provider: str):
 
 @app.get("/api/projects")
 def projects():
-    with sqlite3.connect(DB) as db: rows=db.execute("select body from projects order by rowid desc").fetchall()
+    with closing(sqlite3.connect(DB)) as db:
+        rows=db.execute(f"select body from projects order by rowid desc").fetchall()
     return sorted([{"id":p["id"],"title":p["title"]} for (body,) in rows for p in [json.loads(body)]],key=lambda k:k["title"])
 
 @app.get("/api/performance")
@@ -248,8 +255,11 @@ def job(jid:str):
 @app.post("/api/p/{pid}/source")
 async def source(pid:str,video:UploadFile=File(...),subtitle:UploadFile|None=File(None),
                  subtitle_translation_file:UploadFile|None=File(None,alias="subtitle_translation"),
+                 source_language: str|None=Form(None),
                  analyze_visual:bool=Form(True)):
     get(pid);checkfree(pid)
+    if source_language not in (None, "auto", *subtitle_local.LANGUAGES):
+        raise ValueError("请选择支持的原声语言。")
     cap = 4 * 1024**2
     raw = await subtitle.read(cap + 1) if subtitle else b""
     second = await subtitle_translation_file.read(cap + 1) if subtitle_translation_file else b""
@@ -263,9 +273,11 @@ async def source(pid:str,video:UploadFile=File(...),subtitle:UploadFile|None=Fil
         try:
             started = time.perf_counter()
             meta=media.inspect_video(f)
-            rows=media.parse_srt(raw,meta["duration"],bilingual=not second) if raw else media.transcribe(f,meta,report)
+            rows=media.parse_srt(raw,meta["duration"],bilingual=not second) if raw else media.transcribe(
+                f, meta, report, language=source_language)
             if second:
                 rows = subtitle_translation.align_tracks(rows, media.parse_srt(second, meta["duration"]))
+            subtitle_translation.tag_source(rows, source_language)
             speech_elapsed = time.perf_counter()-started
             problem = ""
             if analyze_visual:
@@ -297,7 +309,7 @@ def subtitle_clip(project, clip_id):
 
 
 EXPLAIN_KINDS = {"data", "flow", "timeline", "relationship", "space", "emotion"}
-EXPLAIN_MUSIC = {"none", "calm", "pulse"}
+EXPLAIN_MUSIC = backing_music.MUSIC_PRESETS
 EXPLAIN_LIMIT = 18
 
 
@@ -367,6 +379,13 @@ def read_explanation(pid: str):
     return explain_plan(get(pid))
 
 
+@app.get("/api/explain/music/{preset}.wav")
+def preview_explanation_music(preset: str):
+    if preset == "none" or preset not in EXPLAIN_MUSIC:
+        raise HTTPException(404, "这首配乐不可用。")
+    return Response(backing_music.music_preview(preset), media_type="audio/wav")
+
+
 @app.post("/api/p/{pid}/explain")
 def edit_explanation(pid: str, payload: dict):
     operation = payload.get("operation")
@@ -406,7 +425,10 @@ def read_clip_subtitles(pid: str, clip_id: str):
     if not project["source"] or clip is None:
         raise HTTPException(404, "短片不存在。")
     cues = clip_cues(project["rows"], clip, for_translation=True)
-    return {"source": project["source"]["file"], "cues": [cue for cue in cues if media.subtitle_language(cue["text"])]}
+    for cue in cues:
+        cue["source_language"] = subtitle_translation.source_language(cue)
+        cue["subtitle_tracks"] = subtitle_translation.cue_tracks(cue)
+    return {"source": project["source"]["file"], "cues": [cue for cue in cues if cue["source_language"]]}
 
 
 @app.post("/api/p/{pid}/clips/{clip_id}/subtitle-cues")
@@ -426,17 +448,19 @@ def save_clip_subtitle(pid: str, clip_id: str, d: dict):
         cue = next((line for line in cues if line["key"] == d.get("key")), None)
         if not cue:
             raise ValueError("原句或剪辑已变化，请重新打开字幕。")
-        language = media.subtitle_language(cue["text"])
-        target = "en" if language == "zh" else "zh" if language == "en" else None
-        if not target or media.subtitle_language(value) != target:
+        language = subtitle_translation.source_language(cue)
+        target = d.get("lang", "en" if language == "zh" else "zh")
+        if target not in subtitle_local.TARGETS or target == language or media.subtitle_language(value) != target:
             raise ValueError("请填写与原句配对的另一种语言。")
-        numbers = subtitle_translation.numbers(cue["text"])
-        if numbers and numbers != subtitle_translation.numbers(value):
+        numbers = subtitle_translation.numbers(cue["text"], language)
+        if numbers and numbers != subtitle_translation.numbers(value, target):
             raise ValueError("译文数字与原句不同。请核对数字，如需更正原文请先在字幕页校对原句。")
-        clip.setdefault("subtitle_translations", {})[cue["key"]] = value
-        for line in cues:
-            if line["key"] == cue["key"]:
-                line["translation"] = value
+        tracks = {**subtitle_translation.cue_tracks(cue), target: value}
+        clip.setdefault("subtitle_translations", {})[cue["key"]] = {
+            lang: text for lang, text in tracks.items() if lang != language}
+        cue["subtitle_tracks"] = tracks
+        if language in subtitle_local.TARGETS:
+            cue["translation"] = value
         total, pending = subtitle_translation.missing_clip_cues(cues)
         clip["subtitle_coverage"] = dict(total=total, missing=len(pending))
         save(project)
@@ -445,9 +469,10 @@ def save_clip_subtitle(pid: str, clip_id: str, d: dict):
 
 @app.post("/api/p/{pid}/subtitle-translation")
 def translate_subtitles(pid: str, d: dict):
-    choice = d.get("model", {"provider": "local"})
+    choice = d.get("model", {"provider": "offline"} if subtitle_local.status()["translation"] else {"provider": "local"})
+    offline = isinstance(choice, dict) and choice.get("provider") == "offline"
     paths = subtitle_translation.local_model_paths() if isinstance(choice, dict) and choice.get("provider") == "local" else None
-    model = {"paths": paths} if paths else clip_model_profiles.resolve(DATA, choice)
+    model = None if offline else {"paths": paths} if paths else clip_model_profiles.resolve(DATA, choice)
     from_second = d.get("from_second", 0)
     if type(from_second) not in (int, float) or not 0 <= from_second <= 7200:
         raise ValueError("原片播放位置无效。")
@@ -465,7 +490,8 @@ def translate_subtitles(pid: str, d: dict):
             clip = subtitle_clip(p, clip_id)
             if p["source"]["file"] != d.get("source") or clip is None:
                 raise ValueError("短片或原片已变更，请刷新后再补译。")
-            total, pending = subtitle_translation.missing_clip_cues(clip_cues(p["rows"], clip, for_translation=True))
+            cues = clip_cues(p["rows"], clip, for_translation=True)
+            total, pending = subtitle_translation.missing_clip_cues(cues)
             if not total:
                 raise ValueError("这条短片没有可识别的中英对白。请导入字幕或调整片段。")
             clip["subtitle_coverage"] = dict(total=total, missing=len(pending))
@@ -478,14 +504,29 @@ def translate_subtitles(pid: str, d: dict):
         translated = 0
         to_translate = len(pending)
         report(f"正在翻译字幕 0 / {to_translate} 条")
-        with clip_model_provider.open_model(model) as ask:
+        with (nullcontext() if offline else clip_model_provider.open_model(model)) as ask:
             for batch in subtitle_translation.batches(pending):
-                texts = subtitle_translation.translate_batch(ask, batch, translated + 1)
+                if offline:
+                    languages = ({cue["key"]: subtitle_translation.source_language(cue) for cue in cues} if clip_id else
+                                 {index: subtitle_translation.source_language(row) for index, row in enumerate(p["rows"])})
+                    texts = [subtitle_local.translate([text], languages.get(key) or subtitle_local.language(text), target)[0]
+                             for key, _, text, target in batch]
+                    if any(not value or (subtitle_translation.numbers(item[2], languages.get(item[0])) and
+                           subtitle_translation.numbers(item[2], languages.get(item[0])) != subtitle_translation.numbers(value, item[3]))
+                           for item, value in zip(batch, texts)):
+                        raise ValueError("离线译文有空句或数字需校对，请检查原文后再补译。")
+                else:
+                    texts = subtitle_translation.translate_batch(ask, batch, translated + 1)
                 with guard:
                     current = get(pid)
                     if clip_id:
                         clip = subtitle_clip(current, clip_id)
-                        clip.setdefault("subtitle_translations", {}).update({item[0]: text for item, text in zip(batch, texts)})
+                        for (key, _, _, target), text in zip(batch, texts):
+                            original = next(cue for cue in cues if cue["key"] == key)
+                            tracks = subtitle_translation.cue_tracks(original)
+                            tracks[target] = text
+                            original["subtitle_tracks"] = tracks
+                            clip.setdefault("subtitle_translations", {})[key] = tracks
                         clip["subtitle_coverage"]["missing"] -= len(batch)
                     else:
                         subtitle_translation.apply_batch(current["rows"], batch, texts)
@@ -515,32 +556,41 @@ def youtube_source(pid:str,d:dict):
         if p["source"]:raise ValueError("请新建项目导入另一条视频。")
         folder=DATA/pid
         folder.mkdir(exist_ok=True)
+        env=dict(os.environ,PYTHONIOENCODING="utf8")
         if find_spec("yt_dlp") is None:
-            raise ValueError("缺少 YouTube 下载组件。可导入本地 MP4。")
+            yt_root=ROOT/"data"/"temp"/"yt-tools"
+            # Older source checkouts can still load a local development copy.
+            if sys.flags.ignore_environment or not (yt_root/"yt_dlp"/"__main__.py").is_file():
+                raise ValueError("当前 Python 环境缺少 YouTube 下载组件。可导入本地 MP4。")
+            env["PYTHONPATH"]=str(yt_root)
         report("正在从 YouTube 读取公开原片")
         with tempfile.TemporaryDirectory(prefix="youtube-",dir=folder) as scratch:
             scratch=Path(scratch)
-            env=dict(os.environ,PYTHONIOENCODING="utf8")
-            args=[sys.executable,"-B","-m","yt_dlp","--ignore-config","--no-cache-dir","--no-playlist","--no-progress",
+            args=[sys.executable,"-B","-m","yt_dlp","--ignore-config","--no-cache-dir","--no-playlist",
                   "--socket-timeout","15","--retries","1","--max-filesize","750M",
                   "-f","bv[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]",
-                  "--write-info-json","-o",str(scratch/"source.%(ext)s")]
-            js=shutil.which("node")
+                  "--write-info-json","-o",str(scratch/"source.%(ext)s"),*youtube_download.PROGRESS_ARGS]
+            bundled_node=ROOT/"runtime"/"tools"/"node.exe"
+            js=str(bundled_node) if bundled_node.is_file() else shutil.which("node")
             if js:args.extend(["--js-runtimes","node:"+js])
             # imageio bundles FFmpeg with a versioned name, so expose a temp ffmpeg.exe for yt-dlp.
-            tool=scratch/("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+            tool=scratch/"ffmpeg.exe"
             media.link_or_copy(Path(media.FF),tool)
-            try:
-                run=subprocess.run([*args,"--ffmpeg-location",str(tool),"--",source_url],env=env,capture_output=True,
-                                   timeout=300,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-            except subprocess.TimeoutExpired as exc:
-                raise ValueError("YouTube 下载超时，可重试或导入本地 MP4。") from exc
+            returncode,diagnostic=youtube_download.run([*args,"--ffmpeg-location",str(tool),"--",source_url],env,report)
             video=scratch/"source.mp4"
-            if run.returncode or not video.is_file():
+            if returncode or not video.is_file():
+                if any(message in diagnostic for message in ("sign in", "login required", "private video", "members-only")):
+                    raise ValueError("YouTube 要求登录或限制了该视频的访问。可导入你有权使用的本地 MP4。")
+                if any(message in diagnostic for message in ("timed out", "getaddrinfo", "unable to download webpage", "network is unreachable")):
+                    raise ValueError("短剪无法连接 YouTube。请确认当前网络可以访问，或导入本地 MP4。")
                 raise ValueError("未能取得 YouTube 视频文件。请检查链接或网络，也可以导入本地 MP4。")
+            report("正在读取下载的视频")
             meta=media.inspect_video(video)
             info=json.loads((scratch/"source.info.json").read_text("utf8"))
-            rows=media.transcribe(video,meta,report)
+            if meta["audio"]:
+                report("正在转录原声")
+            rows=media.transcribe(video,meta,report,language="auto")
+            subtitle_translation.tag_source(rows, "auto")
             dest=folder/(uid()+".media")
             video.replace(dest)
             try:
@@ -626,7 +676,8 @@ def new_candidates(pid:str,d:dict):
         else:
             use_review = mode is None and d.get("ai", True)
             items,method=clip_story.recommend(p["rows"],source["duration"],count,maximum,report,use_review,focus)
-        previous=(p.get("clips") or {}).get("items",[])
+        batch=p.get("clips") or dict(items=[])
+        previous=batch["items"]
         from clip_review import refine
         report("按原声停顿细调候选切点")
         chosen = []
@@ -634,12 +685,14 @@ def new_candidates(pid:str,d:dict):
             s["segments"]=refine(DATA/pid/source["file"],source,p["rows"],s["segments"],maximum,
                                  allow_unlabelled=model is not None)
             candidate = dict(clip_fields(s,source["duration"]),id=uid(),reason=s["reason"])
+            if s.get("review_required"):
+                candidate["review_required"] = True
             if model is not None and s.get("evidence"):
                 candidate["evidence"] = s["evidence"]
             chosen.append(candidate)
         # Keep previous edits/exports. Replace untouched recommendations.
         kept=[s for s in previous if s.get("edited") or s.get("export") or s.get("production")]
-        p["clips"]=dict(method=method,items=kept+chosen)
+        p["clips"]={**batch, "method": method, "items": kept+chosen}
         save(p)
     return work(pid,"正在查找完整段落",generate)
 
@@ -728,6 +781,9 @@ def save_clip(pid:str,d:dict):
             clip["production"].update(chapters=[], warnings=[], retained_duration=round(sum(
                 segment["end"] - segment["start"] for segment in fields["segments"]), 3))
         cue_text_changed = fields["edits"] != clip.get("edits", {})
+        if (cuts_changed or cue_text_changed) and clip.get("complete"):
+            clip["complete"].update(chapters=[], takeaways=[], beats=[], complete=False, status="review",
+                                    warnings=["已修改切点或字幕，请按新版本核对开头、论据和结尾。"])
         if "subtitle_mode" not in d:
             fields["subtitle_mode"] = clip.get("subtitle_mode", "auto")
         clip.update(fields,edited=True)
@@ -741,6 +797,141 @@ def save_clip(pid:str,d:dict):
         return clip
 
 
+def complete_explainer(project, clip):
+    plan = explain_plan(project)
+    if clip["complete"].get("music") is not None:
+        plan["music"] = clip["complete"]["music"]
+    if not clip["complete"].get("diagrams", True) or clip["complete"].get("visual_no_dialogue", False):
+        return {**plan, "cards": []}
+    # Only create graphics from words that actually appear in this final edit.
+    rows = [{**row, "text": clip["edits"].get(f"{row['start']:.3f}", row["text"])}
+            for row in project["rows"]]
+    windows = [(segment["start"], segment["end"]) for segment in clip["segments"]]
+    contained = [row for row in rows if any(begin - .025 <= row["start"] and row["end"] <= end + .025
+                                             for begin, end in windows)]
+    saved = [card for card in plan["cards"] if any(begin - .025 <= card["source"]["start"]
+                                                   and card["source"]["end"] <= end + .025
+                                                   for begin, end in windows)]
+    generated = []
+    for card in video_explain.suggest(contained, windows=windows):
+        evidence = card["source"]
+        if not any(prior["kind"] == card["kind"] and min(prior["source"]["end"], evidence["end"])
+                   - max(prior["source"]["start"], evidence["start"]) > .25 for prior in saved):
+            generated.append(card)
+    return {**plan, "cards": [*saved, *generated]}
+
+
+def render_saved_clip(project, clip, plan, report, progress):
+    import clip_render
+    import editorial_review
+
+    directory = DATA / project["id"]
+    source = project["source"]
+    folder = directory / uid()
+    folder.mkdir()
+    try:
+        started = time.perf_counter()
+        stats = clip_render.render(directory / source["file"], source, project["rows"], clip, folder,
+                                   report, progress=progress,
+                                   explainer=plan if plan["cards"] or plan["music"] != "none" else None)
+        result = dict(id=folder.name, mode="clip", framing=clip["layout"] if clip.get("complete") else "fit",
+                      created=now(), clip=clip["id"],
+                      title=clip["title"], elapsed_s=round(time.perf_counter() - started, 3),
+                      **stats)
+        result["editorial_review"] = editorial_review.build(clip, source, stats, clip_render.FPS)
+        if stats.get("timeline_filename") == "timeline.json":
+            timeline = folder / "timeline.json"
+            descriptor = json.loads(timeline.read_text(encoding="utf-8"))
+            descriptor["editorial_review"] = result["editorial_review"]
+            timeline.write_text(json.dumps(descriptor,ensure_ascii=False,indent=2),encoding="utf-8")
+        clip["export"] = result["id"]
+        if clip.get("complete"):
+            cards = stats.get("explainer", {}).get("inserted", [])
+            clip["complete"]["diagram_count"] = len({card["id"] for card in cards})
+        save(project, export=result)
+    except BaseException:
+        shutil.rmtree(folder)
+        raise
+    return result
+
+
+@app.post("/api/p/{pid}/clips/complete")
+def complete_clip(pid: str, data: dict):
+    maximum = data.get("maximum", 90)
+    framing = data.get("framing", "auto")
+    style = data.get("style", "dynamic")
+    subtitle_mode = data.get("subtitle_mode", "auto")
+    diagrams = data.get("diagrams", True)
+    music = data.get("music")
+    visual_marks = data.get("visual_marks")
+    visual_no_dialogue = data.get("visual_no_dialogue", False)
+    focus = short(data.get("focus", ""), 120)
+    if type(maximum) is not int or not 30 <= maximum <= 180:
+        raise ValueError("成片时长上限须为 30–180 秒。")
+    if framing not in tuple(CLIP_LAYOUTS) or style not in ("dynamic", "clean") or type(diagrams) is not bool:
+        raise ValueError("请选择有效的构图、动效和图解选项。")
+    if subtitle_mode not in ("auto", "bilingual", "source"):
+        raise ValueError("请选择有效的字幕语言模式。")
+    if music is not None and (not isinstance(music, str) or music not in EXPLAIN_MUSIC):
+        raise ValueError("请选择可用的背景音乐。")
+    if type(visual_no_dialogue) is not bool or visual_no_dialogue and visual_marks is None:
+        raise ValueError("只有按镜头标记剪接时才能声明画面没有对白。")
+
+    def perform(report):
+        import clip_complete
+        from clip_render import frame_count
+
+        project = get(pid)
+        source = project["source"]
+        if not source or source["file"] != data.get("source"):
+            raise ValueError("请重新载入你要剪辑的原片。")
+        if visual_marks is not None:
+            from clip_procedure import marked_plan
+
+            planned = marked_plan(visual_marks,source["duration"],maximum)
+        else:
+            if not any(row.get("text", "").strip() for row in project["rows"]):
+                raise ValueError("没有可用的转录。可以导入字幕，或在成片选项里标记目标、动作和结果。")
+            planned = clip_complete.plan(project["rows"], source["duration"], maximum, focus=focus, report=report)
+            from clip_review import refine
+
+            report("检查切点附近的原声停顿")
+            planned["segments"] = refine(DATA / pid / source["file"], source, project["rows"],
+                                         planned["segments"], maximum, allow_unlabelled=True)
+        coverage = planned["coverage"]
+        begins_and_ends = [(part["start"],part["end"]) for part in planned["segments"]]
+        speech = visual_marks is None or (not visual_no_dialogue and any(
+            row["start"] < b and row["end"] > a and row.get("text", "").strip()
+            for a, b in begins_and_ends for row in project["rows"]))
+        fields = clip_fields({**planned, "layout": planned["layout"] if framing == "auto" else framing,
+                              "subtitle_mode": subtitle_mode,
+                              "caption": ("highlight" if style == "dynamic" else "classic") if speech else "off"},
+                             source["duration"])
+        detail = {**coverage, "budget": maximum, "warnings": planned.get("warnings", []), "style": style,
+                  "diagrams": diagrams, "music": music}
+        if visual_marks is not None:
+            detail["visual_no_dialogue"] = not speech
+        detail["chapters"] = [beat for beat in coverage.get("beats", [])]
+        detail["takeaways"] = [entry["quote"] for entry in planned.get("takeaways", [])]
+        if style == "dynamic" and coverage.get("topic"):
+            fields["hook"] = coverage["topic"][:70].rstrip()
+        clip = dict(fields, id=uid(), reason=planned["method"], evidence=planned["evidence"], complete=detail)
+        batch = project.get("clips") or dict(items=[])
+        project["clips"] = {**batch, "items": [clip, *batch["items"]], "complete_id": clip["id"]}
+        if visual_marks is None and not detail["complete"]:
+            save(project)
+            return {"clip": clip["id"], "review_required": True}
+        report("根据保留原句生成图解")
+        plan = complete_explainer(project, clip)
+        total = frame_count(clip["segments"])
+        result = render_saved_clip(project, clip, plan, report, lambda current: report(
+            "正在编码完整成片", current=min(current, total - 1), total=total))
+        report("成片已导出", current=total, total=total)
+        return result
+
+    return work(pid, "正在规划完整成片", perform)
+
+
 @app.post("/api/p/{pid}/clips/render")
 def render_clips(pid:str,d:dict):
     ids=d.get("ids")
@@ -752,27 +943,16 @@ def render_clips(pid:str,d:dict):
         lookup={s["id"]:s for s in (p.get("clips") or {}).get("items",[])}
         if not p["source"] or any(i not in lookup for i in ids):raise ValueError("短片已变化，请刷新。")
         source=p["source"];res=[]
-        plan=explain_plan(p)
-        options={"explainer": plan} if plan["cards"] or plan["music"]!="none" else {}
+        project_plan=explain_plan(p)
         frames = [clip_render.frame_count(lookup[i]["segments"]) for i in ids]
         total = sum(frames)
         completed = 0
         for n,(i,length) in enumerate(zip(ids,frames),1):
-            s=lookup[i];folder=DATA/pid/uid();folder.mkdir()
-            try:
-                started=time.perf_counter()
-                stats=clip_render.render(DATA/pid/source["file"],source,p["rows"],s,folder,
-                                         lambda msg: report(f"{n}/{len(ids)} · {msg}"),
-                                         progress=lambda current: report(f"{n}/{len(ids)} · 正在编码短片",
-                                                                         current=completed + min(current,length-1), total=total),
-                                         **options)
-                result=dict(id=folder.name,mode="clip",framing="fit",created=now(),clip=i,
-                            title=s["title"],elapsed_s=round(time.perf_counter()-started,3),**stats)
-                s["export"]=result["id"]
-                save(p, export=result)
-            except BaseException:
-                shutil.rmtree(folder)
-                raise
+            s=lookup[i]
+            plan=complete_explainer(p, s) if s.get("complete") else project_plan
+            result=render_saved_clip(p, s, plan, lambda msg: report(f"{n}/{len(ids)} · {msg}"),
+                                     lambda current: report(f"{n}/{len(ids)} · 正在编码短片",
+                                                            current=completed + min(current,length-1), total=total))
             res.append(result)
             completed += length
             report(f"已导出 {n}/{len(ids)} 条", current=completed, total=total)
@@ -832,6 +1012,7 @@ def export_lossless_clip(pid: str, d: dict):
             result = dict(
                 stats, id=folder.name, mode="lossless", filename=filename, source=source["file"],
                 title=source["name"], created=now(), elapsed_s=round(time.perf_counter()-started, 3),
+                video_stream_copied=True,
             )
             save(p, export=result)
         except BaseException:

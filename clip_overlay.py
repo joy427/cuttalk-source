@@ -132,7 +132,8 @@ def caption_blocks(cues):
         if end-begin<.025:
             continue
         if cue.get("translation"):
-            yield dict(start=begin,end=end,text=cue["text"],translation=cue["translation"])
+            yield dict(start=begin,end=end,text=cue["text"],translation=cue["translation"],
+                       display_languages=cue.get("display_languages"))
             continue
         words=[]
         for word in cue["words"]:
@@ -167,22 +168,34 @@ def caption_blocks(cues):
                        text="".join(v["text"] for v in group).strip(),words=group)
 
 
-def write(folder,cues,style,ranges,facts=(),chapters=()):
+def write(folder,cues,style,ranges,facts=(),chapters=(),*,caption_y=None,aligned_tracks=False):
+    positions = CAPTION_Y if caption_y is None else caption_y
     blocks=list(caption_blocks(cues)) if style!="off" else []
     media.srt_out(blocks,folder/"captions.srt")
     tracks = {"zh": [], "en": []}
     paired = False
-    for block in blocks:
-        text, translation = block["text"], block.get("translation", "")
-        source, target = media.subtitle_language(text), media.subtitle_language(translation)
-        if source:
-            tracks[source].append(dict(start=block["start"], end=block["end"], text=text))
-        if target and target != source:
-            tracks[target].append(dict(start=block["start"], end=block["end"], text=translation))
-            paired = paired or source is not None
+    if aligned_tracks and blocks:
+        ordered = sorted(cues, key=lambda cue: cue["start"])
+        for index, cue in enumerate(ordered):
+            end = min(cue["end"], ordered[index+1]["start"]) if index+1 < len(ordered) else cue["end"]
+            if end - cue["start"] >= .025:
+                for language, value in cue.get("subtitle_tracks", {}).items():
+                    tracks[language].append(dict(start=cue["start"], end=end, text=value))
+    else:
+        for block in blocks:
+            text, translation = block["text"], block.get("translation", "")
+            source, target = block.get("display_languages") or (
+                media.subtitle_language(text), media.subtitle_language(translation))
+            if source:
+                tracks[source].append(dict(start=block["start"], end=block["end"], text=text))
+            if target and target != source:
+                tracks[target].append(dict(start=block["start"], end=block["end"], text=translation))
+                paired = paired or source is not None
     subtitle_files = {}
-    if paired:
+    if paired or aligned_tracks:
         for language, track in tracks.items():
+            if not track:
+                continue
             name = f"captions.{language}.srt"
             media.srt_out(track, folder/name)
             subtitle_files[language] = name
@@ -236,12 +249,12 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
                     t0,t1=max(a,begin),min(z,end)
                     if round(t1*100)<=round(t0*100):
                         continue
-                    anchor=r"{\an5\pos("+f"{CAPTION_X},{CAPTION_Y[mode]}"+")}"
+                    anchor = fr"{{\an5\pos({CAPTION_X},{positions[mode]})}}"
                     file.write(f"Dialogue: 0,{ass_time(t0)},{ass_time(t1)},Speech,,0,0,0,,{anchor}{line}\n")
     return len(blocks), subtitle_files
 
 
-def hook_card(text,size):
+def hook_card(text,size,*,editorial=False):
     face=font(size,True)
     lines=wrap(text,size,526)
     if len(lines)==2:
@@ -254,14 +267,16 @@ def hook_card(text,size):
             lines=min(pairs,key=lambda ab:abs(face.getlength(ab[0])-face.getlength(ab[1]))
                       -(65 if re.search(r"[，、。？！：；,!?]$",ab[0]) else 0))
     gap=size+10
-    w=round(max(face.getlength(s) for s in lines))+48
+    w=round(max(face.getlength(s) for s in lines))+52
     h=gap*len(lines)+28
     im=Image.new("RGBA",(w,h))
     g=ImageDraw.Draw(im)
-    g.rounded_rectangle((0,0,w-1,h-1),radius=15,fill=(255,249,232,255),outline=(51,47,36,40),width=1)
-    g.rounded_rectangle((12,15,16,h-16),radius=2,fill=(245,185,87,255))
+    background, text_color, mark = ((22,35,33,255), (247,250,231,255), (216,242,124,255)) if editorial else (
+        (255,249,232,255), (29,39,34,255), (245,185,87,255))
+    g.rounded_rectangle((0,0,w-1,h-1),radius=11 if editorial else 15,fill=background,outline=mark if editorial else (51,47,36,40),width=1)
+    g.rounded_rectangle((12,15,17,h-16),radius=2,fill=mark)
     for i,line in enumerate(lines):
-        g.text((w/2,14+gap*i+gap/2),line,fill=(29,39,34,255),font=face,anchor="mm")
+        g.text((w/2+3,14+gap*i+gap/2),line,fill=text_color,font=face,anchor="mm")
     return np.asarray(im)
 
 
@@ -269,7 +284,7 @@ def intersects(a,b):
     return max(0,min(a[2],b[2])-max(a[0],b[0]))*max(0,min(a[3],b[3])-max(a[1],b[1]))
 
 
-def protected_boxes(mode,faces,caption,*,bilingual=False):
+def protected_boxes(mode,faces,caption,*,bilingual=False,caption_y=None):
     zones=[]
     # Protect the measured heads in the rendered coordinate space.
     for x,y,h,_ in faces[:3]:
@@ -284,17 +299,17 @@ def protected_boxes(mode,faces,caption,*,bilingual=False):
     elif mode in ("action","general"):
         zones.append((2,(40,360,680,827)))
     if caption:
-        y=CAPTION_Y[mode]
+        y=(CAPTION_Y if caption_y is None else caption_y)[mode]
         height = 80 if bilingual else 36
         zones.append((6,(54,y-height,662,y+height)))
     return zones
 
 
-def place_hook(text,placement,protected):
+def place_hook(text,placement,protected,*,editorial=False):
     preferred=830 if placement=="lower" else 98
     best=None
     for size in (47,42,37,32):
-        tile=hook_card(text,size)
+        tile=hook_card(text,size,editorial=editorial)
         h,w=tile.shape[:2]
         x=(WIDTH-w)//2-7
         for y in range(60,1060-h+1,12):
@@ -308,8 +323,8 @@ def place_hook(text,placement,protected):
     return tile[:,:,:3][:,:,::-1]*alpha,1-alpha,x,y
 
 
-def burn_hook(frame,card):
+def burn_hook(frame,card,opacity=1):
     color,base,x,y=card
     h,w=color.shape[:2]
     region=frame[y:y+h,x:x+w]
-    region[:]=(region*base+color).astype(np.uint8)
+    region[:]=(region*(1-(1-base)*opacity)+color*opacity).astype(np.uint8)

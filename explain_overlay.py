@@ -3,14 +3,16 @@
 import math
 import re
 from bisect import bisect_right
+from itertools import groupby
 
 import numpy as np
 from PIL import Image, ImageDraw
 
+from backing_music import MUSIC_PRESETS, Music, music_preview
 from portrait import HEIGHT, WIDTH, cv2, font, wrap
+from video_explain import ITEM_DIVIDER
 
 
-MUSIC_PRESETS = ("none", "calm", "pulse")
 LABELS = {"data": "关键数据", "flow": "流程", "timeline": "时间线", "relationship": "关系图",
           "space": "空间示意", "emotion": "情绪图卡"}
 BG, PANEL, INK, MUTE, ACCENT = "#132322", "#1d3631", "#f5f5e8", "#b6cbc2", "#e7f49a"
@@ -43,20 +45,27 @@ def schedule(cards, segments, fps):
         offset += frames
     intervals = []
     cursor = 0
-    for left, right, card in sorted(candidates, key=lambda item: (item[0], -item[1])):
+    ordered = sorted(candidates, key=lambda item: (item[0], -item[1]))
+    for (left, right), group in groupby(ordered, key=lambda item: item[:2]):
         left = max(left, cursor)
-        if right - left >= round(.4 * fps):
-            intervals.append((left, right, card))
-            cursor = right
+        span = right - left
+        if span < round(.4 * fps):
+            continue
+        # Two facts at the same cue can take turns if each card has enough reading time.
+        available = list(group)
+        count = min(len(available), max(1, span // round(2 * fps)))
+        for index, (_, _, card) in enumerate(available[:count]):
+            intervals.append((left + span * index // count, left + span * (index + 1) // count, card))
+        cursor = right
     return intervals
 
 
-def text_box(draw, center, text, width, *, size, minimum, lines, color=INK):
-    for current in range(size, minimum - 1, -1):
+def text_box(draw, center, text, width, *, size, minimum, lines, color=INK, exact=False):
+    for current in range(size, (9 if exact else minimum) - 1, -1):
         rows = wrap(text, current, width, keep_terms=True)
         if len(rows) <= lines:
             break
-    if len(rows) > lines:
+    if len(rows) > lines and not exact:
         rows = rows[:lines]
         last = rows[-1]
         while last and font(current, True).getlength(last + "…") > width:
@@ -66,6 +75,24 @@ def text_box(draw, center, text, width, *, size, minimum, lines, color=INK):
     for index, row in enumerate(rows):
         y = center[1] + (index - (len(rows) - 1) / 2) * gap
         draw.text((center[0], y), row, anchor="mm", font=font(current, True), fill=color)
+
+
+def split_item(item):
+    label, separator, value = item.partition(ITEM_DIVIDER)
+    return (label.strip(), value.strip()) if separator and label.strip() and value.strip() else ("", item)
+
+
+def exact_value(draw, center, text, width, size, color=ACCENT):
+    # Keep a complete signed number, its comparison and unit on one line.
+    for current in range(size, 8, -1):
+        face = font(current, True)
+        if face.getlength(text) <= width:
+            draw.text(center, text, anchor="mm", font=face, fill=color)
+            return
+    words = wrap(text, 14, width, keep_terms=True)
+    for index, word in enumerate(words):
+        y = center[1] + (index - (len(words) - 1) / 2) * 14
+        draw.text((center[0], y), word, anchor="mm", font=font(14, True), fill=color)
 
 
 def arrow(draw, start, end, color=ACCENT):
@@ -85,15 +112,19 @@ def steps(draw, items, *, timeline=False):
         if timeline:
             draw.line((x, 110, centers[min(index + 1, count - 1)], 110), fill=MUTE, width=3)
             draw.ellipse((x - 9, 101, x + 9, 119), fill=ACCENT)
-            top, bottom, text_y = 131, 243, 187
+            top, bottom, text_y = 131, 243, 190
         else:
             top, bottom, text_y = 96, 240, 172
             if index + 1 < count:
                 arrow(draw, (x + width / 2 - 3, 166), (x + width / 2 + gap + 3, 166))
         draw.rounded_rectangle((x - width / 2, top, x + width / 2, bottom), 9, fill=PANEL)
+        stamp, item = split_item(item) if timeline else ("", item)
+        if stamp:
+            exact_value(draw, (x, 152), stamp, width - 21, 26)
+            text_y = 197
         if not timeline:
             draw.text((x, 123), str(index + 1), anchor="mm", font=font(20, True), fill=ACCENT)
-        text_box(draw, (x, text_y), item, width - 19, size=29, minimum=17, lines=3)
+        text_box(draw, (x, text_y), item, width - 19, size=29, minimum=17, lines=3, exact=True)
 
 
 def relations(draw, items, *, space=False):
@@ -129,6 +160,32 @@ def relations(draw, items, *, space=False):
             arrow(draw, (189, 166), (left + 6, y), MUTE)
         draw.rounded_rectangle((left, y - height / 2, 670, y + height / 2), 8, fill=PANEL)
         text_box(draw, ((670 + left) / 2, y), item, 650 - left, size=27, minimum=15, lines=2)
+
+
+def relationship_graph(draw, pairs):
+    for index in range(0, len(pairs), 2):
+        lanes = len(pairs) // 2
+        block_height = 146 / lanes
+        top = 95 + (index // 2) * (block_height + 5)
+        for i, (label, value) in enumerate(pairs[index:index + 2]):
+            x = (48, 378)[i]
+            draw.rounded_rectangle((x, top, x + 290, top + block_height), 10, fill=PANEL)
+            draw.text((x + 14, top + 18), label, font=font(18, True), fill=ACCENT, anchor="lm")
+            text_box(draw, (x + 145, top + block_height * .65), value, 268,
+                     size=32 if lanes == 1 else 23, minimum=14, lines=3, exact=True)
+        arrow(draw, (343, top + block_height / 2), (373, top + block_height / 2))
+
+
+def timeline_list(draw, pairs):
+    height = 158 / len(pairs)
+    draw.line((59, 91 + height / 2, 59, 91 + height * (len(pairs) - .5)), fill=MUTE, width=3)
+    for i, (stamp, event) in enumerate(pairs):
+        y = 91 + i * height
+        center = y + height / 2
+        draw.ellipse((53, center - 6, 65, center + 6), fill=ACCENT)
+        draw.rounded_rectangle((76, y, 671, y + height - 3), 7, fill=PANEL)
+        exact_value(draw, (159, center), stamp, 143, 23)
+        text_box(draw, (445, center), event, 415, size=25, minimum=15, lines=2, exact=True)
 
 
 def emotion(draw, items):
@@ -180,11 +237,16 @@ def panel(card):
     draw.text((107, 43), LABELS[kind], anchor="mm", font=font(24, True), fill=BG)
     text_box(draw, (424, 45), card["title"], 470, size=33, minimum=21, lines=2)
     items = card["items"]
+    pairs = [split_item(item) for item in items]
     if kind in ("flow", "timeline"):
-        if any(len(item) > 19 for item in items):
+        if kind == "timeline" and all(label for label, _ in pairs) and any(len(item) > 23 for item in items):
+            timeline_list(draw, pairs)
+        elif any(len(item) > 23 for item in items):
             text_rows(draw, items, sequential=True)
         else:
             steps(draw, items, timeline=kind == "timeline")
+    elif kind == "relationship" and len(pairs) in (2, 4) and all(label for label, _ in pairs):
+        relationship_graph(draw, pairs)
     elif kind in ("relationship", "space"):
         relations(draw, items, space=kind == "space")
     elif kind == "emotion":
@@ -193,22 +255,31 @@ def panel(card):
         else:
             text_rows(draw, items)
     else:
-        if any(len(item) > 24 for item in items):
+        if all(label for label, _ in pairs):
+            data_cells(draw, items, pairs=pairs)
+        elif any(len(item) > 24 for item in items):
             text_rows(draw, items)
         else:
             data_cells(draw, items)
     return np.asarray(image)[:, PANEL_LEFT:WIDTH - PANEL_LEFT, ::-1].copy()
 
 
-def data_cells(draw, items):
+def data_cells(draw, items, *, pairs=None):
     for i, item in enumerate(items):
         x = 49 + (i % 2) * 316 if len(items) > 1 else 49
         width = 307 if len(items) > 1 else 622
         y = 101 + (i // 2) * 75
         height = 66 if len(items) > 2 else 135
         draw.rounded_rectangle((x, y, x + width, y + height), 9, fill=PANEL)
-        text_box(draw, (x + width / 2, y + height / 2), item, width - 20,
-                 size=35, minimum=18, lines=2, color=ACCENT)
+        if pairs:
+            label, value = pairs[i]
+            exact_value(draw, (x + width / 2, y + height * .25), label, width - 27,
+                        20 if height < 100 else 25, color=INK)
+            exact_value(draw, (x + width / 2, y + height * .66), value, width - 27,
+                        33 if height < 100 else (59 if len(items) == 1 else 46))
+        else:
+            text_box(draw, (x + width / 2, y + height / 2), item, width - 20,
+                     size=35, minimum=18, lines=2, color=ACCENT)
 
 
 def black_border_content(video):
@@ -236,6 +307,8 @@ class Inserts:
         self.entries = intervals
         self.starts = [left for left, _, _ in intervals]
         self.panels = {card["id"]: panel(card) for _, _, card in intervals}
+        self.animated = [card["kind"] == "flow" or any(ITEM_DIVIDER in item for item in card["items"])
+                         for _, _, card in intervals]
         self.exclusions = [tuple(band for a, b, band in graphics if a * fps < stop and b * fps > start)
                            for start, stop, _ in intervals]
         self.caption_bands = caption_bands
@@ -280,7 +353,17 @@ class Inserts:
         h, w = tile.shape[:2]
         x = (WIDTH - w) // 2
         result = video.copy()
-        result[y:y + h, x:x + w] = tile
+        picture = result[y:y + h, x:x + w]
+        left, right, _ = self.entries[index]
+        if self.animated[index]:
+            edge = min(frame - left, right - 1 - frame) / max(1, self.fps * .20)
+            if edge < 1:
+                weight = .64 + .36 * edge * edge * (3 - 2 * edge)
+                cv2.addWeighted(tile, weight, picture, 1 - weight, 0, dst=picture)
+            else:
+                picture[:] = tile
+        else:
+            picture[:] = tile
         runs = self.runs[index]
         if runs and runs[-1][1] == frame:
             runs[-1][1] += 1
@@ -297,45 +380,3 @@ class Inserts:
             if not runs:
                 skipped.append(dict(data, start=round(left / self.fps, 2), end=round(right / self.fps, 2)))
         return {"inserted": inserted, "skipped_no_space": skipped}
-
-
-class Music:
-    """Generate a quiet original instrumental bed, with a smoothed dialogue duck."""
-
-    def __init__(self, preset, rate, length):
-        self.preset = preset
-        self.rate = rate
-        self.length = length
-        self.position = 0
-        self.gain = .046
-
-    def mix(self, pcm):
-        rate = self.rate
-        step = rate // 25
-        chords = ((48, 55, 62), (45, 52, 60), (41, 48, 57), (43, 50, 59))
-        for left in range(0, len(pcm), step):
-            block = pcm[left:left + step]
-            t = (self.position + left + np.arange(len(block))) / rate
-            position = float(t[0])
-            dry = block.astype(np.float32) / 32768
-            speech = float(np.sqrt(np.mean(dry * dry)))
-            target = .046 - .035 * min(1, speech / .045)
-            next_gain = self.gain + (target - self.gain) * (.38 if target < self.gain else .09)
-            gain = np.linspace(self.gain, next_gain, len(block), endpoint=False)
-            self.gain = next_gain
-            bar = int(position // 3.2)
-            chord = chords[bar % len(chords)]
-            previous = chords[(bar - 1) % len(chords)]
-            phase = 2 * np.pi * t
-            ramp = np.clip((t - bar * 3.2) / .32, 0, 1)
-            tones = lambda notes: sum(np.sin(phase * (440 * 2 ** ((note - 69) / 12))) for note in notes)
-            bed = (ramp * tones(chord) + (1 - ramp) * tones(previous)) / len(chord)
-            if self.preset == "pulse":
-                beat = t % .4
-                bed = .72 * bed + .21 * np.sin(phase * 91) * np.exp(-beat * 33) * np.minimum(beat / .018, 1)
-            fade = np.clip(np.minimum(t / .6, (self.length / rate - t) / .6), 0, 1)
-            added = bed * gain * fade
-            headroom = 1 - np.abs(added)
-            pcm[left:left + len(block)] = np.rint((dry * headroom[:, None] + added[:, None]) * 32767).astype("<i2")
-        self.position += len(pcm)
-        return pcm
